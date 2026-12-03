@@ -4,9 +4,20 @@ on:
   workflow_dispatch:
     inputs:
       qemu_version:
-        description: 'QEMU Version (e.g., 9.2.4)'
+        description: 'QEMU source version (Rocky 9.8/9.9 qemu-kvm base: 10.1.0)'
         required: true
-        default: '9.2.4'
+        default: '10.1.0'
+      rocky_target:
+        description: 'Rocky Linux build targets'
+        type: choice
+        options:
+          - '9.8,9.9'
+          - 'all'
+        default: '9.8,9.9'
+
+concurrency:
+  group: qemu-release-${{ github.event.inputs.qemu_version }}
+  cancel-in-progress: false
 
 permissions:
   contents: write # 릴리즈 생성을 위해 필수
@@ -14,8 +25,9 @@ permissions:
 jobs:
   build-rpm:
     strategy:
+      fail-fast: false
       matrix:
-        rocky_version: ["9.6", "10.1"]
+        rocky_version: ${{ fromJSON(github.event.inputs.rocky_target == 'all' && '["9.6","9.8","9.9","10.1"]' || '["9.8","9.9"]') }}
         qemu_version: ["${{ github.event.inputs.qemu_version }}"]
     
     runs-on: ubuntu-latest
@@ -26,58 +38,111 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@v4
 
+      - name: Pin Rocky Repositories to the Target Minor Version
+        env:
+          ROCKY_VERSION: ${{ matrix.rocky_version }}
+          REPOSITORY_ROOT: ${{ matrix.rocky_version == '9.9' && 'https://dl.rockylinux.org/pub/rocky/9.9' || format('https://dl.rockylinux.org/vault/rocky/{0}', matrix.rocky_version) }}
+        run: |
+          MAJOR_VER=${ROCKY_VERSION%%.*}
+          mkdir -p /etc/yum.repos.d/ablestack-backup
+          for repo_file in /etc/yum.repos.d/*.repo; do
+            [ -f "$repo_file" ] || continue
+            mv "$repo_file" /etc/yum.repos.d/ablestack-backup/
+          done
+          for repo in BaseOS AppStream CRB devel extras; do
+            cat >> /etc/yum.repos.d/ablestack-build.repo <<EOF
+          [ablestack-${repo}]
+          name=Rocky Linux ${ROCKY_VERSION} - ${repo}
+          baseurl=${REPOSITORY_ROOT}/${repo}/\$basearch/os/
+          enabled=1
+          gpgcheck=1
+          gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-Rocky-${MAJOR_VER}
+          EOF
+          done
+          dnf clean all
+
       - name: Enable Repositories and Install All Dependencies
         run: |
-          # 1. 기본 플러그인 및 EPEL 활성화
-          dnf install -y dnf-plugins-core epel-release
-          
-          # 2. Devel 및 CRB 리포지토리 활성화 (대표님 확인 사항 반영)
-          dnf config-manager --set-enabled crb devel || true
-          
-          # 3. 메타데이터 갱신
+          dnf install -y dnf-plugins-core epel-release rpm-build rpmdevtools wget git
           dnf makecache
-          
-          # 4. QEMU 빌드를 위한 모든 패키지 설치 (옵션 오프 방지)
-          dnf install -y rpm-build rpmdevtools wget gcc make ninja-build git \
-            python3-pip python3-tomli glib2-devel pixman-devel zlib-devel \
-            libaio-devel liburing-devel libcap-ng-devel libattr-devel libseccomp-devel \
-            libusb1-devel nettle-devel gnutls-devel cyrus-sasl-devel libcap-devel \
-            libcurl-devel libxml2-devel systemd-devel \
-            swtpm-devel swtpm-tools libcacard-devel mesa-libGL-devel \
-            usbredir-devel libepoxy-devel libfdt-devel \
-            libzstd-devel lzo-devel snappy-devel librbd-devel libblkio-devel \
-            device-mapper-multipath-devel numactl-devel rdma-core-devel libpmem-devel
-            
-          # 5. Python 환경 추가 보강 (Rocky 9의 경우를 대비)
-          pip3 install tomli
+          dnf builddep -y SPECS/qemu-ablestack.spec
 
       - name: Prepare RPM Build Tree
         run: |
           rpmdev-setuptree
-          # 매트릭스에 지정된 QEMU 버전을 다운로드
-          wget https://download.qemu.org/qemu-${{ matrix.qemu_version }}.tar.xz -P ~/rpmbuild/SOURCES/
+          rpmspec --parse --define "_version ${{ matrix.qemu_version }}" SPECS/qemu-ablestack.spec \
+            | awk '/^Source[0-9]*:/ && $2 ~ /^https:\/\// {print $2}' \
+            | while read -r source_url; do
+                wget --tries=3 --timeout=60 "$source_url" -P "$HOME/rpmbuild/SOURCES/"
+              done
+          cp scripts/verify-qemu.py "$HOME/rpmbuild/SOURCES/"
 
       - name: Execute RPM Build
+        env:
+          ROCKY_VERSION: ${{ matrix.rocky_version }}
+          QEMU_VERSION: ${{ matrix.qemu_version }}
         run: |
-          MAJOR_VER=$(echo "${{ matrix.rocky_version }}" | cut -d. -f1)
+          RPM_DIST=el$(printf '%s' "$ROCKY_VERSION" | tr '.' '_')
           rpmbuild -ba \
-            --define "_version ${{ matrix.qemu_version }}" \
-            --define "_release 1.el${MAJOR_VER}" \
+            --define "_version $QEMU_VERSION" \
+            --define "_release 1.${RPM_DIST}" \
+            --define "_smp_mflags -j2" \
             SPECS/qemu-ablestack.spec
 
+      - name: Install and Verify the Built RPM
+        env:
+          ROCKY_VERSION: ${{ matrix.rocky_version }}
+        run: |
+          mkdir -p dist
+          find "$HOME/rpmbuild/RPMS" -name '*.rpm' -exec cp {} dist/ \;
+          dnf install -y ./dist/*.rpm
+          python3 scripts/verify-qemu.py \
+            --qemu /opt/ablestack/qemu/bin/qemu-system-x86_64 \
+            --output "dist/verification-rocky-${ROCKY_VERSION}.json"
+
+      - name: Save Verified RPMs
+        uses: actions/upload-artifact@v4
+        with:
+          name: qemu-rocky-${{ matrix.rocky_version }}
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    needs: build-rpm
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+      - name: Collect Verified RPMs
+        uses: actions/download-artifact@v4
+        with:
+          pattern: qemu-rocky-*
+          path: dist/
+          merge-multiple: true
+      - name: Generate Checksums
+        run: |
+          cd dist
+          sha256sum ./*.rpm > SHA256SUMS
       - name: Upload to Release
         uses: softprops/action-gh-release@v2
         with:
-          # 태그 이름: v9.2.4 (동일 태그일 경우 기존 릴리즈에 파일 추가)
-          tag_name: v${{ matrix.qemu_version }}
-          name: ABLESTACK QEMU Release v${{ matrix.qemu_version }}
+          # 예: v10.1.0. OS별 Release 번호로 RPM 파일명 중복 방지
+          tag_name: v${{ github.event.inputs.qemu_version }}
+          target_commitish: ${{ github.sha }}
+          name: ABLESTACK QEMU Release v${{ github.event.inputs.qemu_version }}
           body: |
             ## ABLESTACK High-End QEMU Build
-            - **QEMU Version:** ${{ matrix.qemu_version }}
-            - **Target OS:** Rocky Linux ${{ matrix.rocky_version }}
-            - **Features:** FT(COLO), RDMA, Ceph(RBD), ZSTD, NUMA, io_uring enabled.
+            - **QEMU Version:** ${{ github.event.inputs.qemu_version }}
+            - **Target OS:** Rocky Linux ${{ github.event.inputs.rocky_target == 'all' && '9.6, 9.8, 9.9, 10.1' || '9.8, 9.9' }} (x86_64)
+            - **Features:** FT(COLO/x-colo), SPICE server/protocol/audio, QXL, USB redirection, RDMA, Ceph(RBD), ZSTD, NUMA, io_uring.
+            - **SPICE Runtime:** bundled upstream spice-server 0.16.0 and spice-protocol 0.14.5.
+            - **Build Commit:** ${{ github.sha }}
+            - Both build-time and installed-RPM checks verify x-colo activation and SPICE/QXL support. See verification JSON files and SHA256SUMS.
           files: |
-            /github/home/rpmbuild/RPMS/x86_64/*.rpm
+            dist/*.rpm
+            dist/verification-*.json
+            dist/SHA256SUMS
+          fail_on_unmatched_files: true
           draft: false
           prerelease: false
         env:
