@@ -11,9 +11,9 @@ on:
         description: 'Rocky Linux build targets'
         type: choice
         options:
-          - '9.8,9.9'
           - 'all'
-        default: '9.8,9.9'
+          - '9.8,9.9'
+        default: 'all'
 
 concurrency:
   group: qemu-release-${{ github.event.inputs.qemu_version }}
@@ -27,7 +27,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        rocky_version: ${{ fromJSON(github.event.inputs.rocky_target == 'all' && '["9.6","9.8","9.9","10.1"]' || '["9.8","9.9"]') }}
+        rocky_version: ${{ fromJSON(github.event.inputs.rocky_target == 'all' && '["9.8","9.9","10.1","10.2"]' || '["9.8","9.9"]') }}
         qemu_version: ["${{ github.event.inputs.qemu_version }}"]
     
     runs-on: ubuntu-latest
@@ -133,7 +133,7 @@ jobs:
           body: |
             ## ABLESTACK High-End QEMU Build
             - **QEMU Version:** ${{ github.event.inputs.qemu_version }}
-            - **Target OS:** Rocky Linux ${{ github.event.inputs.rocky_target == 'all' && '9.6, 9.8, 9.9, 10.1' || '9.8, 9.9' }} (x86_64)
+            - **Target OS:** Rocky Linux ${{ github.event.inputs.rocky_target == 'all' && '9.8, 9.9, 10.1, 10.2' || '9.8, 9.9' }} (x86_64)
             - **Features:** FT(COLO/x-colo), SPICE server/protocol/audio, QXL, USB redirection, RDMA, Ceph(RBD), ZSTD, NUMA, io_uring.
             - **SPICE Runtime:** bundled upstream spice-server 0.16.0 and spice-protocol 0.14.5.
             - **Build Commit:** ${{ github.sha }}

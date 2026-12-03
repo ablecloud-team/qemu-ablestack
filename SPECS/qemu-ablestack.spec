@@ -94,7 +94,7 @@ ninja -C spice-build install
     --enable-spice-protocol \
     --disable-virglrenderer \
     --disable-werror \
-    --audio-drv-list=spice \
+    --audio-drv-list= \
     --disable-debug-info \
     --disable-debug-tcg \
     --extra-cflags="-O2 -fno-strict-aliasing" \
