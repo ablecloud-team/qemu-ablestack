@@ -147,7 +147,7 @@ jobs:
 
   release:
     needs: [build-rpm, verify-install]
-    if: ${{ always() && needs.build-rpm.result == 'success' && (needs.verify-install.result == 'success' || needs.verify-install.result == 'skipped') }}
+    if: ${{ always() && github.repository == 'ablecloud-team/qemu-ablestack' && needs.build-rpm.result == 'success' && (needs.verify-install.result == 'success' || needs.verify-install.result == 'skipped') }}
     runs-on: ubuntu-latest
     env:
       FLAVORS: ${{ github.event.inputs.build_flavor == 'both' && 'spice colo' || github.event.inputs.build_flavor || 'spice' }}
