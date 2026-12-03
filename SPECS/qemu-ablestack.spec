@@ -2,7 +2,7 @@
 %define _optprefix /opt/ablestack/qemu
 
 Name:           qemu-ablestack
-Version:        %{?_version}%{!?_version:9.2.4}
+Version:        %{?_version}%{!?_version:10.1.0}
 Release:        %{?_release}%{!?_release:1}
 Summary:        ABLESTACK Custom QEMU (FT/High-Perf)
 
@@ -12,7 +12,7 @@ Source0:        https://download.qemu.org/qemu-%{version}.tar.xz
 
 BuildRequires:  gcc, make, ninja-build, python3-pip, python3-tomli
 BuildRequires:  glib2-devel, pixman-devel, zlib-devel, libfdt-devel
-BuildRequires:  libaio-devel, liburing-devel, libcap-ng-devel, libseccomp-devel
+BuildRequires:  libaio-devel, liburing-devel, libcap-ng-devel, libattr-devel, libseccomp-devel
 BuildRequires:  libusb1-devel, nettle-devel, gnutls-devel, cyrus-sasl-devel
 BuildRequires:  swtpm-devel, libcacard-devel, mesa-libGL-devel, usbredir-devel, libepoxy-devel
 BuildRequires:  libzstd-devel, lzo-devel, snappy-devel, librbd-devel, libblkio-devel
@@ -80,5 +80,9 @@ ln -sf %{_optprefix}/bin/qemu-system-x86_64 %{buildroot}/usr/local/bin/ablestack
 /usr/local/bin/ablestack-qemu
 
 %changelog
+* Thu Dec 03 2026 AbleCloud Admin <admin@ablecloud.io>
+- Default to QEMU 10.1.0, the qemu-kvm base version in Rocky Linux 9.8/9.9
+- Declare the libattr dependency required by --enable-attr
+
 * Sat Feb 21 2026 AbleCloud Admin <admin@ablecloud.io>
 - Matrix Build for Rocky 9.6/10.1 and QEMU 9.1/10.2
