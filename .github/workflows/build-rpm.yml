@@ -27,7 +27,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        rocky_version: ${{ fromJSON(github.event.inputs.rocky_target == 'all' && '["9.8","9.9","10.1","10.2"]' || '["9.8","9.9"]') }}
+        rocky_version: ${{ fromJSON(github.event.inputs.rocky_target == 'all' && '["9.8","9.9","10.2","10.3"]' || '["9.8","9.9"]') }}
         qemu_version: ["${{ github.event.inputs.qemu_version }}"]
     
     runs-on: ubuntu-latest
@@ -41,7 +41,7 @@ jobs:
       - name: Pin Rocky Repositories to the Target Minor Version
         env:
           ROCKY_VERSION: ${{ matrix.rocky_version }}
-          REPOSITORY_ROOT: ${{ matrix.rocky_version == '9.9' && 'https://dl.rockylinux.org/pub/rocky/9.9' || format('https://dl.rockylinux.org/vault/rocky/{0}', matrix.rocky_version) }}
+          REPOSITORY_ROOT: ${{ (matrix.rocky_version == '9.9' || matrix.rocky_version == '10.3') && format('https://dl.rockylinux.org/pub/rocky/{0}', matrix.rocky_version) || format('https://dl.rockylinux.org/vault/rocky/{0}', matrix.rocky_version) }}
         run: |
           MAJOR_VER=${ROCKY_VERSION%%.*}
           mkdir -p /etc/yum.repos.d/ablestack-backup
@@ -133,7 +133,7 @@ jobs:
           body: |
             ## ABLESTACK High-End QEMU Build
             - **QEMU Version:** ${{ github.event.inputs.qemu_version }}
-            - **Target OS:** Rocky Linux ${{ github.event.inputs.rocky_target == 'all' && '9.8, 9.9, 10.1, 10.2' || '9.8, 9.9' }} (x86_64)
+            - **Target OS:** Rocky Linux ${{ github.event.inputs.rocky_target == 'all' && '9.8, 9.9, 10.2, 10.3' || '9.8, 9.9' }} (x86_64)
             - **Features:** FT(COLO/x-colo), SPICE server/protocol/audio, QXL, USB redirection, RDMA, Ceph(RBD), ZSTD, NUMA, io_uring.
             - **SPICE Runtime:** bundled upstream spice-server 0.16.0 and spice-protocol 0.14.5.
             - **Build Commit:** ${{ github.sha }}
