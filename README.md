@@ -14,6 +14,7 @@ io_uring, vhost-vdpa, Ceph RBD 등의 기본 기능을 유지하며, SPICE 포�
 기존 리비전 1의 SPICE RPM은 릴리즈에 보존되어 있습니다.
 
 - [설치](#설치)
+- [저장소와 배포](#저장소와-배포)
 - [업그레이드](#업그레이드)
 - [설치 후 검증](#설치-후-검증)
 - [x-colo 활성화와 검증](#x-colo-활성화와-검증)
@@ -22,20 +23,50 @@ io_uring, vhost-vdpa, Ceph RBD 등의 기본 기능을 유지하며, SPICE 포�
 - [문제 해결](#문제-해결)
 - [소스와 빌드](#소스와-빌드)
 
+## 저장소와 배포
+
+| 역할 | 저장소 | 용도 |
+| --- | --- | --- |
+| upstream | [ablecloud-team/qemu-ablestack](https://github.com/ablecloud-team/qemu-ablestack) | 공식 소스, PR 병합, 빌드·릴리즈 게시 |
+| origin | [dhslove/qemu-ablestack](https://github.com/dhslove/qemu-ablestack) | upstream의 개발용 포크, 작업 브랜치 푸시 |
+
+공식 RPM·체크섬·검증 도구는
+[조직 릴리즈](https://github.com/ablecloud-team/qemu-ablestack/releases)에서 배포합니다.
+포크에서는 빌드·설치 검증을 실행할 수 있고, 릴리즈 게시 작업은 조직 저장소에서만 실행됩니다.
+
+개발은 원격을 가져온 뒤 로컬 `main`을 `upstream/main`으로 갱신하고,
+그 로컬 `main`에서 작업 브랜치를 생성하는 순서로 진행합니다. 변경은
+`origin`의 작업 브랜치에 푸시하고 `ablecloud-team/qemu-ablestack`의 `main`으로
+PR을 제출합니다. 병합 후에는 포크와 로컬 기본 브랜치를 다시 동기화합니다.
+
+```bash
+git remote -v
+git fetch upstream --tags
+git fetch origin --tags
+git switch main
+git merge --ff-only upstream/main
+git rev-list --left-right --count main...upstream/main  # 정상: 0 0
+```
+
+새 내용으로 공식 RPM을 다시 배포할 때는 조직 저장소의 Actions에서 실행하고
+`rpm_release`를 증가시켜 기존 파일명을 유지합니다. 예를 들어 현재 리비전 2
+이후의 새 빌드는 리비전 3을 사용합니다. 기존 릴리즈 파일을 다른 내용으로
+덮어쓰는 게시 요청은 거부됩니다.
+
 ## 설치
 
 ### OS별 RPM 선택
 
-[릴리즈 v10.1.0](https://github.com/dhslove/qemu-ablestack/releases/tag/v10.1.0)은
+[릴리즈 v10.1.0](https://github.com/ablecloud-team/qemu-ablestack/releases/tag/v10.1.0)은
 아래 네 OS의 **x86_64**용 RPM을 제공합니다. 설치할 호스트의
 `/etc/os-release`에 있는 `VERSION_ID`와 일치하는 파일을 사용합니다.
 
 | Rocky Linux | COLO/SPICE (`spice`) | COLO Only (`colo`) | 설치 버전 |
 | --- | --- | --- | --- |
-| 9.8 | [RPM](https://github.com/dhslove/qemu-ablestack/releases/download/v10.1.0/qemu-ablestack-10.1.0-2.el9_8.x86_64.rpm) | [RPM](https://github.com/dhslove/qemu-ablestack/releases/download/v10.1.0/qemu-ablestack-colo-10.1.0-2.el9_8.x86_64.rpm) | `10.1.0-2.el9_8` |
-| 9.9 | [RPM](https://github.com/dhslove/qemu-ablestack/releases/download/v10.1.0/qemu-ablestack-10.1.0-2.el9_9.x86_64.rpm) | [RPM](https://github.com/dhslove/qemu-ablestack/releases/download/v10.1.0/qemu-ablestack-colo-10.1.0-2.el9_9.x86_64.rpm) | `10.1.0-2.el9_9` |
-| 10.2 | [RPM](https://github.com/dhslove/qemu-ablestack/releases/download/v10.1.0/qemu-ablestack-10.1.0-2.el10_2.x86_64.rpm) | [RPM](https://github.com/dhslove/qemu-ablestack/releases/download/v10.1.0/qemu-ablestack-colo-10.1.0-2.el10_2.x86_64.rpm) | `10.1.0-2.el10_2` |
-| 10.3 | [RPM](https://github.com/dhslove/qemu-ablestack/releases/download/v10.1.0/qemu-ablestack-10.1.0-2.el10_3.x86_64.rpm) | [RPM](https://github.com/dhslove/qemu-ablestack/releases/download/v10.1.0/qemu-ablestack-colo-10.1.0-2.el10_3.x86_64.rpm) | `10.1.0-2.el10_3` |
+| 9.8 | [RPM](https://github.com/ablecloud-team/qemu-ablestack/releases/download/v10.1.0/qemu-ablestack-10.1.0-2.el9_8.x86_64.rpm) | [RPM](https://github.com/ablecloud-team/qemu-ablestack/releases/download/v10.1.0/qemu-ablestack-colo-10.1.0-2.el9_8.x86_64.rpm) | `10.1.0-2.el9_8` |
+| 9.9 | [RPM](https://github.com/ablecloud-team/qemu-ablestack/releases/download/v10.1.0/qemu-ablestack-10.1.0-2.el9_9.x86_64.rpm) | [RPM](https://github.com/ablecloud-team/qemu-ablestack/releases/download/v10.1.0/qemu-ablestack-colo-10.1.0-2.el9_9.x86_64.rpm) | `10.1.0-2.el9_9` |
+| 10.2 | [RPM](https://github.com/ablecloud-team/qemu-ablestack/releases/download/v10.1.0/qemu-ablestack-10.1.0-2.el10_2.x86_64.rpm) | [RPM](https://github.com/ablecloud-team/qemu-ablestack/releases/download/v10.1.0/qemu-ablestack-colo-10.1.0-2.el10_2.x86_64.rpm) | `10.1.0-2.el10_2` |
+| 10.3 | [RPM](https://github.com/ablecloud-team/qemu-ablestack/releases/download/v10.1.0/qemu-ablestack-10.1.0-2.el10_3.x86_64.rpm) | [RPM](https://github.com/ablecloud-team/qemu-ablestack/releases/download/v10.1.0/qemu-ablestack-colo-10.1.0-2.el10_3.x86_64.rpm) | `10.1.0-2.el10_3` |
 
 | 설치 항목 | 경로 또는 이름 |
 | --- | --- |
@@ -103,7 +134,7 @@ dnf_target=(sudo dnf --setopt="reposdir=$work_dir/repos,/etc/yum.repos.d"
   '--disablerepo=*' '--enablerepo=qemu-*')
 "${dnf_target[@]}" install -y epel-release curl python3
 
-release_url=https://github.com/dhslove/qemu-ablestack/releases/download/v10.1.0
+release_url=https://github.com/ablecloud-team/qemu-ablestack/releases/download/v10.1.0
 rpm_file="${package}-10.1.0-2.el${VERSION_ID//./_}.x86_64.rpm"
 curl -fL --retry 3 "$release_url/$rpm_file" -o "$rpm_file"
 curl -fL --retry 3 "$release_url/$checksum_file" -o "$checksum_file"
@@ -223,7 +254,7 @@ if rpm -q qemu-ablestack-colo >/dev/null 2>&1; then
 else
   flavor=spice; package=qemu-ablestack
 fi
-release_url=https://github.com/dhslove/qemu-ablestack/releases/download/v10.1.0
+release_url=https://github.com/ablecloud-team/qemu-ablestack/releases/download/v10.1.0
 verifier="verify-qemu-${flavor}-r2.py"
 checksum_file="SHA256SUMS-${flavor}-r2"
 curl -fL --retry 3 "$release_url/$verifier" -o "$verifier"
