@@ -44,7 +44,7 @@ Provides:       bundled(spice-server) = %{spice_version}
 Provides:       bundled(spice-protocol) = %{spice_protocol_version}
 %endif
 BuildRequires:  libcurl-devel, libxml2-devel, systemd-devel, libcap-devel, swtpm-tools
-Requires:       python3, coreutils, policycoreutils, libselinux-utils
+Requires:       python3, coreutils, policycoreutils, libselinux-utils, qemu-kvm-core
 
 %description
 %if %{with spice}
@@ -162,8 +162,16 @@ python3 %{SOURCE3} --qemu %{buildroot}%{_optprefix}/bin/qemu-kvm \
 %posttrans
 /usr/bin/python3 %{_libexecdir}/qemu-ablestack-entrypoint.py install
 
-%transfiletriggerin -- /usr/libexec/qemu-kvm %{_optprefix}/bin/qemu-kvm
-/usr/bin/python3 %{_libexecdir}/qemu-ablestack-entrypoint.py install
+%transfiletriggerin -- /usr/libexec/ %{_optprefix}/bin/
+RELINK=0
+while IFS= read -r file; do
+    case "$file" in
+        /usr/libexec/qemu-kvm|%{_optprefix}/bin/qemu-kvm) RELINK=1 ;;
+    esac
+done
+if [ "$RELINK" -eq 1 ]; then
+    /usr/bin/python3 %{_libexecdir}/qemu-ablestack-entrypoint.py install
+fi
 
 %preun
 if [ "$1" -eq 0 ]; then

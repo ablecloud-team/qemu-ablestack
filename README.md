@@ -50,7 +50,8 @@ io_uring, vhost-vdpa, Ceph RBD 등의 기본 기능을 유지하며, SPICE 포�
 RPM 설치 시 기존 `/usr/libexec/qemu-kvm` 파일을
 `/var/lib/qemu-ablestack/entrypoint/original-qemu-kvm`에 보관하고 새 런타임으로
 연결합니다. 기본 `qemu-kvm-core`를 재설치·업데이트해도 RPM 트리거가 연결을
-유지합니다. 마지막 ABLESTACK 변형을 삭제하면 보관된 기본 파일을 복구합니다.
+유지합니다. 기본 파일의 소유 패키지인 `qemu-kvm-core`를 의존성으로 유지하며,
+마지막 ABLESTACK 변형을 삭제하면 보관된 기본 파일을 복구합니다.
 실행 중인 VM은 유지보수 절차에 따라 완전히 종료·시작해야 새 런타임을 사용합니다.
 
 ### 공통 준비 및 다운로드
