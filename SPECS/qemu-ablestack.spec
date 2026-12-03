@@ -24,7 +24,7 @@ BuildRequires:  libzstd-devel, lzo-devel, snappy-devel, librbd-devel, libblkio-d
 BuildRequires:  device-mapper-multipath-devel, numactl-devel, rdma-core-devel, libpmem-devel
 BuildRequires:  gcc-c++, meson, pkgconf-pkg-config, openssl-devel, libjpeg-turbo-devel
 BuildRequires:  opus-devel, lz4-devel, gstreamer1-devel, gstreamer1-plugins-base-devel, orc-devel
-BuildRequires:  python3-six, python3-pyparsing
+BuildRequires:  python3-six, python3-pyparsing, patchelf
 BuildRequires:  libcurl-devel, libxml2-devel, systemd-devel, libcap-devel, swtpm-tools
 Provides:       bundled(spice-server) = %{spice_version}
 Provides:       bundled(spice-protocol) = %{spice_protocol_version}
@@ -97,8 +97,7 @@ ninja -C spice-build install
     --audio-drv-list= \
     --disable-debug-info \
     --disable-debug-tcg \
-    --extra-cflags="-O2 -fno-strict-aliasing" \
-    --extra-ldflags="-Wl,-rpath,%{_optprefix}/lib"
+    --extra-cflags="-O2 -fno-strict-aliasing"
 
 make %{?_smp_mflags}
 
@@ -106,12 +105,12 @@ make %{?_smp_mflags}
 %make_install
 mkdir -p %{buildroot}%{_optprefix}/lib
 cp -a spice-runtime/lib/libspice-server.so* %{buildroot}%{_optprefix}/lib/
+patchelf --set-rpath '$ORIGIN/../lib' %{buildroot}%{_optprefix}/bin/qemu-system-x86_64
 mkdir -p %{buildroot}/usr/local/bin
 ln -sf %{_optprefix}/bin/qemu-system-x86_64 %{buildroot}/usr/local/bin/ablestack-qemu
 
 %check
-LD_LIBRARY_PATH=%{buildroot}%{_optprefix}/lib \
-    python3 %{SOURCE3} --qemu %{buildroot}%{_optprefix}/bin/qemu-system-x86_64
+python3 %{SOURCE3} --qemu %{buildroot}%{_optprefix}/bin/qemu-system-x86_64
 
 %files
 %license COPYING COPYING.spice COPYING.spice-protocol
