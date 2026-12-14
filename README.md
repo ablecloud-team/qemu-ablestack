@@ -1,17 +1,15 @@
 # qemu-ablestack
 
-ABLESTACK용 QEMU RPM 빌드 및 배포 저장소입니다. QEMU 10.1.0에 COLO/x-colo,
-io_uring, vhost-vdpa, Ceph RBD 등의 기본 기능을 유지하며, SPICE 포함 여부를 선택합니다.
+**[QEMU 11.1.4 릴리스](https://github.com/ablecloud-team/qemu-ablestack/releases/tag/v11.1.4)**는
+Rocky Linux 9.8과 9.9 x86_64용 `qemu-ablestack` RPM을 제공합니다. 이 빌드에는
+SPICE 서버·오디오·채널, QXL, Ceph RBD, quorum, COLO 복제 및 프록시가 포함됩니다.
+`/usr/libexec/qemu-kvm`과 `qemu-kvm` 명령이 같은 실행 파일로 연결되며
+실제 프로세스 이름도 `qemu-kvm`입니다.
 
-| 변형 | 패키지 | COLO/x-colo | SPICE 서버·프로토콜·오디오·QXL |
-| --- | --- | --- | --- |
-| `spice` | `qemu-ablestack` | 활성화 | 활성화 |
-| `colo` | `qemu-ablestack-colo` | 활성화 | 제외 |
-
-한 호스트에는 한 변형만 설치합니다. 두 변형 모두 Rocky 기본 진입점인
-`/usr/libexec/qemu-kvm`과 `qemu-kvm` 명령을 사용하며 실제 프로세스 이름도
-`qemu-kvm`입니다. 아래 안내는 이 자동 설정을 포함한 **RPM 리비전 2** 기준입니다.
-기존 리비전 1의 SPICE RPM은 릴리즈에 보존되어 있습니다.
+SPICE를 제외한 `qemu-ablestack-colo`와 Rocky 10용 기존 패키지는
+[이전 릴리스 v10.1.0](https://github.com/ablecloud-team/qemu-ablestack/releases/tag/v10.1.0)에서
+[해당 버전 안내](https://github.com/ablecloud-team/qemu-ablestack/blob/64a036ebe0a49be17d28809ccbf193a2d76d6e51/README.md)에 따라 설치합니다.
+한 호스트에 두 변형을 동시에 설치할 수 없습니다.
 
 - [설치](#설치)
 - [저장소와 배포](#저장소와-배포)
@@ -48,29 +46,22 @@ git merge --ff-only upstream/main
 git rev-list --left-right --count main...upstream/main  # 정상: 0 0
 ```
 
-새 내용으로 공식 RPM을 다시 배포할 때는 조직 저장소의 Actions에서 실행하고
-`rpm_release`를 증가시켜 기존 파일명을 유지합니다. 예를 들어 현재 리비전 2
-이후의 새 빌드는 리비전 3을 사용합니다. 기존 릴리즈 파일을 다른 내용으로
-덮어쓰는 게시 요청은 거부됩니다.
+같은 QEMU 버전의 빌드 결과가 바뀌면 `rpm_release`를 증가시킵니다. 기존 릴리스 파일과 태그를 보존합니다.
 
 ## 설치
 
 ### OS별 RPM 선택
 
-[릴리즈 v10.1.0](https://github.com/ablecloud-team/qemu-ablestack/releases/tag/v10.1.0)은
-아래 네 OS의 **x86_64**용 RPM을 제공합니다. 설치할 호스트의
-`/etc/os-release`에 있는 `VERSION_ID`와 일치하는 파일을 사용합니다.
+설치할 호스트의 `/etc/os-release`에서 `VERSION_ID`를 확인하고 일치하는 RPM을 선택합니다.
 
-| Rocky Linux | COLO/SPICE (`spice`) | COLO Only (`colo`) | 설치 버전 |
-| --- | --- | --- | --- |
-| 9.8 | [RPM](https://github.com/ablecloud-team/qemu-ablestack/releases/download/v10.1.0/qemu-ablestack-10.1.0-2.el9_8.x86_64.rpm) | [RPM](https://github.com/ablecloud-team/qemu-ablestack/releases/download/v10.1.0/qemu-ablestack-colo-10.1.0-2.el9_8.x86_64.rpm) | `10.1.0-2.el9_8` |
-| 9.9 | [RPM](https://github.com/ablecloud-team/qemu-ablestack/releases/download/v10.1.0/qemu-ablestack-10.1.0-2.el9_9.x86_64.rpm) | [RPM](https://github.com/ablecloud-team/qemu-ablestack/releases/download/v10.1.0/qemu-ablestack-colo-10.1.0-2.el9_9.x86_64.rpm) | `10.1.0-2.el9_9` |
-| 10.2 | [RPM](https://github.com/ablecloud-team/qemu-ablestack/releases/download/v10.1.0/qemu-ablestack-10.1.0-2.el10_2.x86_64.rpm) | [RPM](https://github.com/ablecloud-team/qemu-ablestack/releases/download/v10.1.0/qemu-ablestack-colo-10.1.0-2.el10_2.x86_64.rpm) | `10.1.0-2.el10_2` |
-| 10.3 | [RPM](https://github.com/ablecloud-team/qemu-ablestack/releases/download/v10.1.0/qemu-ablestack-10.1.0-2.el10_3.x86_64.rpm) | [RPM](https://github.com/ablecloud-team/qemu-ablestack/releases/download/v10.1.0/qemu-ablestack-colo-10.1.0-2.el10_3.x86_64.rpm) | `10.1.0-2.el10_3` |
+| Rocky Linux x86_64 | SPICE·QXL, RBD, COLO 포함 | 설치 후 검증 |
+| --- | --- | --- |
+| 9.8 | [qemu-ablestack-11.1.4-1.el9_8.x86_64.rpm](https://github.com/ablecloud-team/qemu-ablestack/releases/download/v11.1.4/qemu-ablestack-11.1.4-1.el9_8.x86_64.rpm) | [검증 JSON](https://github.com/ablecloud-team/qemu-ablestack/releases/download/v11.1.4/verification-spice-r1-rocky-9.8.json) |
+| 9.9 | [qemu-ablestack-11.1.4-1.el9_9.x86_64.rpm](https://github.com/ablecloud-team/qemu-ablestack/releases/download/v11.1.4/qemu-ablestack-11.1.4-1.el9_9.x86_64.rpm) | [검증 JSON](https://github.com/ablecloud-team/qemu-ablestack/releases/download/v11.1.4/verification-spice-r1-rocky-9.9.json) |
 
 | 설치 항목 | 경로 또는 이름 |
 | --- | --- |
-| 패키지 이름 | `qemu-ablestack` 또는 `qemu-ablestack-colo` |
+| 패키지 이름 | `qemu-ablestack` |
 | 실제 QEMU 실행 파일 | `/opt/ablestack/qemu/bin/qemu-kvm` |
 | Rocky 기본 진입점 | `/usr/libexec/qemu-kvm` |
 | 명령 | `/usr/bin/qemu-kvm` |
@@ -90,7 +81,7 @@ RPM 설치 시 기존 `/usr/libexec/qemu-kvm` 파일을
 아래 블록은 **Bash**에서 실행합니다. 이후 설치·업그레이드 명령도 같은 셸에서
 실행해 `rpm_file`, `work_dir`, `dnf_target` 변수를 이어서 사용합니다.
 
-2026-12-03 기준으로 9.8/10.2는 공식 Vault, 9.9/10.3은 공식 일반 저장소를 사용합니다.
+2026-12-15 기준으로 9.8은 공식 Vault, 9.9는 공식 일반 저장소를 사용합니다.
 아래 설정은 다운로드 디렉터리에 저장하며, DNF 명령마다 해당 OS 저장소와
 EPEL을 명시적으로 선택합니다. `spice` 변형의 SPICE 서버는 RPM에 포함되어 있습니다.
 
@@ -99,23 +90,20 @@ set -euo pipefail
 . /etc/os-release
 arch=$(uname -m)
 case "$ID:$VERSION_ID:$arch" in
-  rocky:9.8:x86_64|rocky:9.9:x86_64|rocky:10.2:x86_64|rocky:10.3:x86_64) ;;
-  *) echo "지원 대상은 Rocky 9.8/9.9/10.2/10.3 x86_64입니다." >&2; exit 1 ;;
+  rocky:9.8:x86_64|rocky:9.9:x86_64) ;;
+  *) echo "지원 대상은 Rocky 9.8/9.9 x86_64입니다." >&2; exit 1 ;;
 esac
 
-flavor=colo  # SPICE 포함 버전은 spice로 변경
-case "$flavor" in
-  spice) package=qemu-ablestack ;;
-  colo) package=qemu-ablestack-colo ;;
-  *) echo "flavor는 spice 또는 colo여야 합니다." >&2; exit 1 ;;
-esac
-checksum_file="SHA256SUMS-${flavor}-r2"
+flavor=spice
+package=qemu-ablestack
+
+checksum_file="SHA256SUMS-${flavor}-r1"
 major=${VERSION_ID%%.*}
 case "$VERSION_ID" in
-  9.9|10.3) repo_root="https://dl.rockylinux.org/pub/rocky/$VERSION_ID" ;;
+  9.9) repo_root="https://dl.rockylinux.org/pub/rocky/$VERSION_ID" ;;
   *) repo_root="https://dl.rockylinux.org/vault/rocky/$VERSION_ID" ;;
 esac
-work_dir="$HOME/qemu-ablestack-v10.1.0-${flavor}-rocky-$VERSION_ID"
+work_dir="$HOME/qemu-ablestack-v11.1.4-${flavor}-rocky-$VERSION_ID"
 mkdir -p "$work_dir/repos"
 cd "$work_dir"
 : > repos/rocky.repo
@@ -134,8 +122,8 @@ dnf_target=(sudo dnf --setopt="reposdir=$work_dir/repos,/etc/yum.repos.d"
   '--disablerepo=*' '--enablerepo=qemu-*')
 "${dnf_target[@]}" install -y epel-release curl python3
 
-release_url=https://github.com/ablecloud-team/qemu-ablestack/releases/download/v10.1.0
-rpm_file="${package}-10.1.0-2.el${VERSION_ID//./_}.x86_64.rpm"
+release_url=https://github.com/ablecloud-team/qemu-ablestack/releases/download/v11.1.4
+rpm_file="${package}-11.1.4-1.el${VERSION_ID//./_}.x86_64.rpm"
 curl -fL --retry 3 "$release_url/$rpm_file" -o "$rpm_file"
 curl -fL --retry 3 "$release_url/$checksum_file" -o "$checksum_file"
 awk -v file="$rpm_file" '$2 == file || $2 == "./" file {print}' \
@@ -159,7 +147,7 @@ rpm -q "$package"
 qemu-kvm --version
 ```
 
-QEMU 버전은 `10.1.0`이어야 합니다. 계속해서 [설치 후 검증](#설치-후-검증)을
+QEMU 버전은 `11.1.4`이어야 합니다. 계속해서 [설치 후 검증](#설치-후-검증)을
 실행하고, libvirt 관리 VM은 [실행 경로 적용](#libvirt-관리-vm에-적용)도 확인합니다.
 
 ## 업그레이드
@@ -176,7 +164,7 @@ rpm -q "$package"
 qemu-kvm --version
 ```
 
-위 명령은 같은 변형의 업그레이드에 사용합니다. 동일한 `10.1.0-2.elX_Y`를
+위 명령은 같은 변형의 업그레이드에 사용합니다. 동일한 `11.1.4-1.elX_Y`를
 이미 설치했다면 업그레이드할 항목이 없습니다.
 동일 RPM을 복구 설치할 때는 유지보수 상태에서 다음 명령을 사용합니다.
 
@@ -186,28 +174,16 @@ qemu-kvm --version
 
 ### 변형 교체
 
-VM을 유지보수 상태로 전환한 뒤 공통 준비의 `flavor`를 설치할 변형으로 선택해
-대상 RPM을 다운로드합니다. 두 변형을 동시에 설치하지 않고 다음 트랜잭션으로
-기존 변형을 교체합니다.
+기존 COLO Only 패키지를 사용 중이면 VM을 유지보수 상태로 전환하고
+위에서 준비한 SPICE 포함 RPM으로 교체합니다.
 
 ```bash
-case "$package" in
-  qemu-ablestack-colo) previous=qemu-ablestack ;;
-  qemu-ablestack) previous=qemu-ablestack-colo ;;
-esac
-"${dnf_target[@]}" --enablerepo=epel swap -y "$previous" "./$rpm_file"
+"${dnf_target[@]}" --enablerepo=epel swap -y qemu-ablestack-colo "./$rpm_file"
 rpm -q "$package"
 qemu-kvm --version
 ```
 
-COLO Only로 교체할 때는 VM의 SPICE 그래픽·오디오·spicevmc/spiceport·QXL
-설정을 제거하고, 필요한 콘솔을 VNC와 표준 VGA 또는 virtio 그래픽으로 구성한 뒤
-새로 시작합니다. `x-colo` 활성화·검증 방법은 두 변형에 공통입니다.
-
-기존 버전이 `10.2.1`처럼 더 높다면 v10.1.0 적용은 **다운그레이드**입니다.
-위 업그레이드 명령으로 강제 변경하지 않으며, VM·디스크·머신 타입 호환성을
-별도로 검토해야 합니다. OS 마이너 버전을 변경한 경우에는 OS 전환을 마친 후
-새 OS에 맞는 RPM을 선택합니다. el9 RPM을 el10 전환용으로 사용하지 않습니다.
+OS 마이너 버전이 바뀌면 해당 OS에 맞는 RPM을 다시 선택합니다.
 
 패키지 갱신은 이미 실행 중인 QEMU 프로세스를 교체하지 않습니다. 검증 후
 VM을 완전히 종료했다가 새로 시작해야 새 실행 파일을 사용합니다. 게스트 OS
@@ -249,14 +225,12 @@ COLO Only 변형은 SPICE 라이브러리 의존성이 없어야 합니다.
 KVM이나 게스트 디스크 없이 임시 QEMU 프로세스와 Unix 소켓을 사용합니다.
 
 ```bash
-if rpm -q qemu-ablestack-colo >/dev/null 2>&1; then
-  flavor=colo; package=qemu-ablestack-colo
-else
-  flavor=spice; package=qemu-ablestack
-fi
-release_url=https://github.com/ablecloud-team/qemu-ablestack/releases/download/v10.1.0
-verifier="verify-qemu-${flavor}-r2.py"
-checksum_file="SHA256SUMS-${flavor}-r2"
+flavor=spice
+package=qemu-ablestack
+
+release_url=https://github.com/ablecloud-team/qemu-ablestack/releases/download/v11.1.4
+verifier="verify-qemu-${flavor}-r1.py"
+checksum_file="SHA256SUMS-${flavor}-r1"
 curl -fL --retry 3 "$release_url/$verifier" -o "$verifier"
 curl -fL --retry 3 "$release_url/$checksum_file" -o "$checksum_file"
 awk -v file="$verifier" '$2 == file || $2 == "./" file {print}' \
@@ -264,16 +238,17 @@ awk -v file="$verifier" '$2 == file || $2 == "./" file {print}' \
 test -s verifier.sha256
 sha256sum -c verifier.sha256
 python3 "$verifier" --qemu /usr/libexec/qemu-kvm \
-  --flavor "$flavor" --rpm-package "$package" --entrypoints \
+  --flavor "$flavor" --rpm-package "$package" --entrypoints --runtime \
   --output verification-local.json
 cat verification-local.json
 ```
 
-정상 결과는 버전 `QEMU emulator version 10.1.0`, 진입점 검증의
+정상 결과는 버전 `QEMU emulator version 11.1.4`, 진입점 검증의
 `process_name: qemu-kvm`입니다. `spice` 변형은 아래 항목이 모두 `true`입니다.
 
 ```json
 {
+  "return-path": true,
   "x-colo": true,
   "colo-proxy": true,
   "spice-server": true,
@@ -284,14 +259,21 @@ cat verification-local.json
 }
 ```
 
-`colo` 변형도 `x-colo`, `colo-proxy`는 `true`이며 나머지 SPICE·QXL 항목은
-모두 `false`여야 합니다. 검증 도구는 단순히 SPICE를 실행하지 않는 경우와
-SPICE 지원 자체가 빠진 경우를 구분하고, RPM 파일·의존성에 SPICE가 없는지도 검사합니다.
+`--runtime` 검사는 두 로컬 VM을 TCG로 실행합니다. KVM을 사용할 수 있는 호스트에서는
+`--accel kvm`을 추가합니다. 다음 항목을 확인합니다.
 
-릴리즈에는 RPM 설치 후 생성한 `verification-<변형>-r2-rocky-<OS>.json`도
-포함되어 있습니다. 이 검사는 기능 제공과 기본 동작을 확인합니다. 다중 VM의
-COLO 장애 전환과 실제 SPICE 클라이언트 화면·오디오는 운영 구성을 갖춘 테스트
-VM에서 별도로 확인합니다.
+- `runtime.quorum.majority_read`가 `true`이면 세 디스크 중 첫 번째만 다른 값을 반환해도 다수결 읽기가 성공한 것입니다.
+- `runtime.colo.roles`는 `["primary", "secondary"]`, `migration`은 `colo`여야 합니다.
+  VM마다 SPICE와 QXL을 초기화하고 로컬 Unix 소켓으로 NBD와 마이그레이션을 연결합니다.
+- 보조 VM이 상태를 로드하고 `vmstate-loaded`를 전송한 횟수와 주 VM이 이를 받은 횟수를
+  양쪽 로그에서 각각 셉니다. `secondary_loaded`와 `primary_acknowledged`가 모두 5 이상이어야 통과합니다.
+- `runtime.rbd_driver`는 RBD 드라이버 제공 여부입니다. 릴리스 검증에서는 격리된 일회용 Ceph 클러스터에서
+  `--test-rbd`로 새 이미지 두 개를 생성하고 각각 4 KiB를 쓴 뒤 플러시하고 다시 열어 내용을 대조합니다.
+  이 두 이미지를 주·보조 VM의 기본 디스크로 사용합니다. 이때만 `runtime.rbd_io`가 기록됩니다.
+  테스트 이미지는 클러스터와 함께 폐기합니다.
+
+릴리스에 포함된 OS별 JSON에서 실행한 가속 방식과 검사 결과를 확인할 수 있습니다.
+호스트 장애 전환, 네트워크 패킷 비교 및 SPICE 클라이언트 화면·오디오는 별도 검증이 필요합니다.
 
 ## x-colo 활성화와 검증
 
@@ -313,11 +295,12 @@ QMP 인사말이 나온 뒤 아래 JSON을 한 줄씩 입력합니다.
 
 ```json
 {"execute":"qmp_capabilities"}
-{"execute":"migrate-set-capabilities","arguments":{"capabilities":[{"capability":"x-colo","state":true}]}}
+{"execute":"migrate-set-capabilities","arguments":{"capabilities":[{"capability":"return-path","state":true},{"capability":"x-colo","state":true}]}}
 {"execute":"query-migrate-capabilities"}
 {"execute":"query-colo-status"}
 ```
 
+QEMU 11.1.4는 `x-colo`에 `return-path`가 필요합니다. 양쪽 VM에서 두 기능을 함께 켭니다.
 설정 명령은 `{"return":{}}`를 반환하고, 기능 조회 배열에
 `{"capability":"x-colo","state":true}`가 있어야 합니다.
 연결된 보조 VM이 없는 이 검사에서는 COLO 모드가 `none`인 것이 정상입니다.
@@ -337,7 +320,7 @@ QMP 인사말이 나온 뒤 아래 JSON을 한 줄씩 입력합니다.
 `query-migrate`, `query-colo-status` 및 게스트 서비스 연속성으로 별도 검증합니다.
 `x-colo-lost-heartbeat`는 장애 전환을 유발하는 명령이므로 단순 상태 조회에
 사용하지 않습니다. 구체적인 주·보조 VM 구성은
-[QEMU 10.1.0 COLO 문서](https://github.com/qemu/qemu/blob/v10.1.0/docs/COLO-FT.txt)를 따릅니다.
+[QEMU 11.1.4 COLO 문서](https://github.com/qemu/qemu/blob/v11.1.4/docs/system/qemu-colo.rst)를 따릅니다.
 
 ## SPICE 활성화와 검증
 
@@ -443,7 +426,7 @@ SPICE 포함 변형은 `virsh qemu-monitor-command VM_NAME --pretty '{"execute":
 
 ```bash
 virsh qemu-monitor-command VM_NAME --pretty \
-  '{"execute":"migrate-set-capabilities","arguments":{"capabilities":[{"capability":"x-colo","state":true}]}}'
+  '{"execute":"migrate-set-capabilities","arguments":{"capabilities":[{"capability":"return-path","state":true},{"capability":"x-colo","state":true}]}}'
 virsh qemu-monitor-command VM_NAME --pretty '{"execute":"query-colo-status"}'
 ```
 
@@ -465,28 +448,17 @@ virsh qemu-monitor-command VM_NAME --pretty '{"execute":"query-colo-status"}'
 
 ## 소스와 빌드
 
-기본 소스는 Rocky 9.8/9.9/10.2/10.3의 공식 `qemu-kvm`과 같은 기반 버전인
-**QEMU 10.1.0**입니다. 이 저장소는 QEMU upstream tarball에 ABLESTACK 빌드
-옵션을 적용합니다. Rocky 소스 RPM의 배포판 패치 세트를 가져오는 방식은
-아니므로 Rocky 공식 RPM과 동일한 패키지는 아닙니다.
+[QEMU 11.1.4 원본](https://download.qemu.org/qemu-11.1.4.tar.xz)과
+공식 spice-server 0.16.0, spice-protocol 0.14.5 소스를 사용합니다.
+RPM SPEC에 고정된 SHA-256으로 소스를 검사합니다. Rocky 배포판 전용 패치는 포함하지 않습니다.
+SPICE 서버 라이브러리는 RPM에 포함하고 실행 파일의 `$ORIGIN/../lib` RUNPATH로 찾습니다.
 
-SPICE 포함 변형은 공식 spice-server 0.16.0과 spice-protocol 0.14.5 소스에서 빌드합니다.
-서버 라이브러리는 RPM 내부에 포함하고 실행 파일의 `$ORIGIN/../lib` RUNPATH로
-찾습니다. COLO Only는 `--disable-spice --disable-spice-protocol`로 빌드하며
-SPICE 소스·라이브러리·오디오·채널·QXL을 포함하지 않습니다. 두 변형의 기본
-KVM·COLO·RBD·VNC 등 나머지 빌드 옵션은 유지합니다.
+GitHub Actions의 **ABLESTACK QEMU High-End Release Build** 기본 입력은
+`qemu_version=11.1.4`, `rpm_release=1`, `rocky_target=9.8,9.9`, `build_flavor=spice`입니다.
+`all`은 Rocky 10.2와 10.3을 추가합니다. `colo`는 SPICE를 제외하며 `both`는 두 변형을 빌드하고
+양방향 교체와 원본 복구도 검사합니다.
 
-GitHub Actions의 **ABLESTACK QEMU High-End Release Build**를 수동 실행합니다.
-`qemu_version=10.1.0`, `rpm_release=2`, `rocky_target=all`이 기본이며 대상은 9.8/9.9/10.2/10.3입니다.
-`build_flavor=colo`는 COLO Only, `spice`는 SPICE 포함, `both`는 두 변형을 빌드합니다.
-`rocky_target=9.8,9.9`로 9.x만 선택할 수도 있습니다. 모든 대상의 빌드와 RPM
-설치·기능 검증이 통과한 뒤 릴리즈를 게시하며, RPM별 SHA256과 검증 JSON을
-함께 제공합니다. 두 변형 빌드에서는 네 OS의 깨끗한 컨테이너에서 실제 설치,
-양방향 변형 교체, 기본 QEMU 재설치, 삭제 후 원본 복구까지 검사합니다.
-`/usr/libexec/qemu-kvm`과 명령·호환 래퍼로 실행한 실제 프로세스의 `/proc` 정보도
-검사해 실행 파일과 프로세스 이름이 `qemu-kvm`인지 확인합니다.
-
-같은 v10.1.0 릴리즈에 변형·리비전별 파일을 추가하며 기존 파일과 태그를 유지합니다.
-체크섬은 `SHA256SUMS-spice-r2`, `SHA256SUMS-colo-r2`로 구분합니다.
-기존 태그는 초기 SPICE 빌드 커밋을 유지하고, 각 변형의 실제 패키징 커밋은
-릴리즈 설명과 검증 JSON의 `build_commit`에 기록합니다. 재빌드 시 해당 커밋을 사용합니다.
+빌드 후 새 Rocky 컨테이너에 RPM을 설치해 실제 진입점, 프로세스 이름, quorum, COLO 역할 및
+체크포인트를 확인합니다. 외부 네트워크에서 분리한 컨테이너 두 개가 루프백을 공유해 Ceph RBD를 검사합니다.
+모든 OS의 결과와 빌드 커밋, RPM 버전이 일치하면 조직 저장소의 `main`에서 릴리스를 게시합니다.
+체크섬 파일은 `SHA256SUMS-spice-r1`입니다.
