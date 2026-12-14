@@ -214,10 +214,11 @@ rpm -qa 'qemu-ablestack*'
 command -v qemu-kvm
 readlink -f /usr/libexec/qemu-kvm
 qemu-kvm --version
-ldd /usr/libexec/qemu-kvm
+ldd "$(readlink -f /usr/libexec/qemu-kvm)"
 ```
 
 기본 진입점은 `/opt/ablestack/qemu/bin/qemu-kvm`을 가리켜야 합니다.
+심볼릭 링크에 직접 `ldd`를 실행하면 상대 RUNPATH를 잘못 해석할 수 있으므로 실제 파일을 검사합니다.
 SPICE 변형은 `/opt/ablestack/qemu/bin/../lib/`의 SPICE 라이브러리를 사용하며,
 COLO Only 변형은 SPICE 라이브러리 의존성이 없어야 합니다.
 
