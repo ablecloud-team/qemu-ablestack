@@ -4,16 +4,16 @@ on:
   workflow_dispatch:
     inputs:
       qemu_version:
-        description: 'QEMU source version (Rocky 9.8/9.9 qemu-kvm base: 10.1.0)'
+        description: 'Upstream QEMU source version'
         required: true
-        default: '10.1.0'
+        default: '11.1.4'
       rocky_target:
         description: 'Rocky Linux build targets'
         type: choice
         options:
           - 'all'
           - '9.8,9.9'
-        default: 'all'
+        default: '9.8,9.9'
       build_flavor:
         description: 'Feature flavor'
         type: choice
@@ -25,17 +25,17 @@ on:
       rpm_release:
         description: 'RPM revision (increase for changed binaries)'
         required: true
-        default: '2'
+        default: '1'
 
 env:
-  RPM_RELEASE: ${{ github.event.inputs.rpm_release || '2' }}
+  RPM_RELEASE: ${{ github.event.inputs.rpm_release || '1' }}
 
 concurrency:
   group: qemu-release-${{ github.event.inputs.qemu_version }}
   cancel-in-progress: false
 
 permissions:
-  contents: write # 릴리즈 생성을 위해 필수
+  contents: read
 
 jobs:
   build-rpm:
@@ -68,11 +68,15 @@ jobs:
           dnf builddep -y "$@" SPECS/qemu-ablestack.spec
 
       - name: Prepare RPM Build Tree
+        env:
+          QEMU_VERSION: ${{ matrix.qemu_version }}
         run: |
+          echo "$QEMU_VERSION" | grep -Ex '[0-9]+\.[0-9]+\.[0-9]+'
+          echo "$RPM_RELEASE" | grep -Ex '[1-9][0-9]*'
           rpmdev-setuptree
           set --
           if [ "$BUILD_FLAVOR" = colo ]; then set -- --define '_without_spice 1'; fi
-          rpmspec --parse "$@" --define "_version ${{ matrix.qemu_version }}" SPECS/qemu-ablestack.spec \
+          rpmspec --parse "$@" --define "_version $QEMU_VERSION" SPECS/qemu-ablestack.spec \
             | awk '/^Source[0-9]*:/ && $2 ~ /^https:\/\// {print $2}' \
             | while read -r source_url; do
                 wget --tries=3 --timeout=60 "$source_url" -P "$HOME/rpmbuild/SOURCES/"
@@ -90,7 +94,7 @@ jobs:
           rpmbuild -ba "$@" \
             --define "_version $QEMU_VERSION" \
             --define "_release ${RPM_RELEASE}.${RPM_DIST}" \
-            --define "_smp_mflags -j2" \
+            --define "_smp_mflags -j$(nproc)" \
             SPECS/qemu-ablestack.spec
 
       - name: Install and Verify the Built RPM
@@ -107,15 +111,36 @@ jobs:
           else
             PACKAGE=qemu-ablestack
           fi
-          REPORT="dist/$BUILD_FLAVOR/verification-${BUILD_FLAVOR}-r${RPM_RELEASE}-rocky-${ROCKY_VERSION}.json"
           python3 scripts/verify-qemu.py \
             --qemu /usr/libexec/qemu-kvm \
             --flavor "$BUILD_FLAVOR" --rpm-package "$PACKAGE" --entrypoints \
-            --build-commit "$GITHUB_SHA" --rocky-version "$ROCKY_VERSION" \
-            --output "$REPORT"
+            --build-commit "$GITHUB_SHA" --rocky-version "$ROCKY_VERSION"
 
       - name: Save Verified RPMs
         uses: actions/upload-artifact@v4
+        with:
+          name: rpm-${{ matrix.flavor }}-r${{ env.RPM_RELEASE }}-rocky-${{ matrix.rocky_version }}
+          path: dist/
+          if-no-files-found: error
+
+  verify-runtime:
+    needs: build-rpm
+    strategy:
+      fail-fast: false
+      matrix:
+        rocky_version: ${{ fromJSON(github.event.inputs.rocky_target == 'all' && '["9.8","9.9","10.2","10.3"]' || '["9.8","9.9"]') }}
+        flavor: ${{ fromJSON(github.event.inputs.build_flavor == 'both' && '["spice","colo"]' || format('["{0}"]', github.event.inputs.build_flavor || 'spice')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: rpm-${{ matrix.flavor }}-r${{ env.RPM_RELEASE }}-rocky-${{ matrix.rocky_version }}
+          path: dist/
+      - name: Exercise quorum, COLO checkpoints and Ceph RBD on a clean Rocky install
+        run: bash scripts/check-runtime.sh '${{ matrix.rocky_version }}' '${{ matrix.flavor }}' "$RPM_RELEASE"
+      - uses: actions/upload-artifact@v4
         with:
           name: qemu-${{ matrix.flavor }}-r${{ env.RPM_RELEASE }}-rocky-${{ matrix.rocky_version }}
           path: dist/
@@ -139,15 +164,17 @@ jobs:
         run: dnf install -y epel-release python3
       - uses: actions/download-artifact@v4
         with:
-          pattern: qemu-*-r${{ env.RPM_RELEASE }}-rocky-${{ matrix.rocky_version }}
+          pattern: rpm-*-r${{ env.RPM_RELEASE }}-rocky-${{ matrix.rocky_version }}
           path: packages/
           merge-multiple: true
       - name: Verify Install, Flavor Replacement, Native Update and Removal
         run: sh scripts/check-rpm-integration.sh '${{ matrix.rocky_version }}' "$RPM_RELEASE"
 
   release:
-    needs: [build-rpm, verify-install]
-    if: ${{ always() && github.repository == 'ablecloud-team/qemu-ablestack' && needs.build-rpm.result == 'success' && (needs.verify-install.result == 'success' || needs.verify-install.result == 'skipped') }}
+    needs: [build-rpm, verify-runtime, verify-install]
+    if: ${{ !cancelled() && github.repository == 'ablecloud-team/qemu-ablestack' && github.ref == 'refs/heads/main' && needs.build-rpm.result == 'success' && needs.verify-runtime.result == 'success' && (needs.verify-install.result == 'success' || needs.verify-install.result == 'skipped') }}
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     env:
       FLAVORS: ${{ github.event.inputs.build_flavor == 'both' && 'spice colo' || github.event.inputs.build_flavor || 'spice' }}

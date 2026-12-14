@@ -11,8 +11,8 @@ Conflicts:      qemu-ablestack-colo
 Name:           qemu-ablestack-colo
 Conflicts:      qemu-ablestack
 %endif
-Version:        %{?_version}%{!?_version:10.1.0}
-Release:        %{?_release}%{!?_release:2}
+Version:        %{?_version}%{!?_version:11.1.4}
+Release:        %{?_release}%{!?_release:1}
 Summary:        ABLESTACK Custom QEMU (FT/High-Perf)
 
 %if %{with spice}
@@ -29,7 +29,7 @@ Source2:        https://www.spice-space.org/download/releases/spice-protocol-%{s
 Source3:        verify-qemu.py
 Source4:        qemu-entrypoint.py
 
-BuildRequires:  gcc, make, ninja-build, python3-pip, python3-tomli
+BuildRequires:  gcc, make, ninja-build, python3-pip, python3-tomli, python3-setuptools, python3-wheel
 BuildRequires:  glib2-devel, pixman-devel, zlib-devel, libfdt-devel
 BuildRequires:  libaio-devel, liburing-devel, libcap-ng-devel, libattr-devel, libseccomp-devel
 BuildRequires:  libusb1-devel, nettle-devel, gnutls-devel, cyrus-sasl-devel
@@ -48,7 +48,7 @@ Requires:       python3, coreutils, policycoreutils, libselinux-utils, qemu-kvm-
 
 %description
 %if %{with spice}
-ABLESTACK Custom QEMU. Support for COLO FT (x-colo), SPICE display/audio,
+ABLESTACK Custom QEMU. Support for COLO FT (x-colo), SPICE display/audio, QXL, Ceph RBD,
 io_uring, and vhost-vdpa. Includes a private SPICE server runtime.
 %else
 ABLESTACK Custom QEMU with COLO FT (x-colo), io_uring, and vhost-vdpa.
@@ -56,6 +56,9 @@ SPICE server, protocol, audio, channels, and QXL support are disabled.
 %endif
 
 %prep
+%if "%{version}" == "11.1.4"
+echo "2ec793f6eb71425797906837e05f7539df2ba580810d5bcfcbb06f2dc9b07458  %{SOURCE0}" | sha256sum -c -
+%endif
 %autosetup -n qemu-%{version}
 %if %{with spice}
 printf '%s  %s\n' \
@@ -197,6 +200,10 @@ fi
 %dir %attr(0700,root,root) %{_localstatedir}/lib/qemu-ablestack
 
 %changelog
+* Tue Dec 15 2026 AbleCloud Admin <admin@ablecloud.io> - 11.1.4-1
+- Build QEMU 11.1.4 for Rocky 9.8 and 9.9 with SPICE, QXL, RBD and COLO
+- Enable the migration return path required by x-colo
+
 * Thu Dec 03 2026 AbleCloud Admin <admin@ablecloud.io>
 - Add a mutually exclusive qemu-ablestack-colo variant built without SPICE
 - Install the real runtime as qemu-kvm and manage Rocky's canonical entry point

@@ -1,13 +1,22 @@
 #!/usr/bin/env python3
-"""Verify COLO and the expected presence or absence of SPICE without a guest VM."""
+"""Verify an ABLESTACK QEMU build and optionally exercise two local COLO VMs."""
 
 import argparse
+from contextlib import contextmanager
+import hashlib
 import json
 from pathlib import Path
 import select
 import shutil
+import socket
 import subprocess
 import tempfile
+import time
+import uuid
+
+
+COLO_CAPS = [{'capability': name, 'state': True} for name in ('return-path', 'x-colo')]
+MIN_CHECKPOINTS = 5
 
 
 def run(qemu, *args, input_text=None):
@@ -46,7 +55,7 @@ def verify(qemu, flavor='spice', rpm_package=None):
         {'execute': 'query-commands', 'id': 'commands'},
         {'execute': 'qom-list-types', 'id': 'types'},
         {'execute': 'migrate-set-capabilities', 'arguments': {
-            'capabilities': [{'capability': 'x-colo', 'state': True}]
+            'capabilities': COLO_CAPS
         }, 'id': 'enable-colo'},
         {'execute': 'query-migrate-capabilities', 'id': 'capabilities'},
         {'execute': 'quit', 'id': 'quit'},
@@ -78,9 +87,9 @@ def verify(qemu, flavor='spice', rpm_package=None):
     commands = {item['name'] for item in replies['commands']}
     if 'x-colo-lost-heartbeat' not in commands:
         raise RuntimeError('Missing COLO heartbeat command')
-    if not any(item['capability'] == 'x-colo' and item['state']
-               for item in replies['capabilities']):
-        raise RuntimeError('x-colo could not be enabled')
+    enabled = {item['capability'] for item in replies['capabilities'] if item['state']}
+    if not {'x-colo', 'return-path'} <= enabled:
+        raise RuntimeError('x-colo and return-path must both be enabled')
     required_types = {'colo-compare', 'filter-mirror', 'filter-redirector', 'filter-rewriter'}
     if not required_types.issubset({item['name'] for item in replies['types']}):
         raise RuntimeError('Missing COLO proxy objects')
@@ -90,7 +99,7 @@ def verify(qemu, flavor='spice', rpm_package=None):
     elif 'query-spice' in commands:
         raise RuntimeError('COLO-only binary still exposes query-spice')
     return {'version': version, 'flavor': flavor, 'features': {
-        'x-colo': True, 'colo-proxy': True, 'spice-server': expect_spice,
+        'x-colo': True, 'return-path': True, 'colo-proxy': True, 'spice-server': expect_spice,
         'spice-audio': expect_spice, 'spicevmc': expect_spice,
         'spiceport': expect_spice, 'qxl': expect_spice
     }}
@@ -141,27 +150,191 @@ def verify_process(entry, target):
     return name
 
 
+@contextmanager
+def vm(qemu, temp, role, accel, spice, drives):
+    """Keep QMP off the network, and collect each side's trace separately."""
+    log = temp / f'{role}.log'
+    args = [qemu, '-name', role, '-machine', f'pc,accel={accel}', '-m', '64M',
+            '-nodefaults', '-display', 'none', '-nic', 'none', '-qmp', 'stdio',
+            '-trace', 'enable=colo_*', *drives]
+    if spice:
+        args += ['-spice', f'unix=on,addr={temp}/{role}.spice,disable-ticketing=on',
+                 '-device', 'qxl-vga,id=video0', '-audiodev', 'spice,id=audio0']
+    args += ['-incoming', 'defer'] if role == 'secondary' else ['-S']
+    client, server = socket.socketpair()
+    with client, server, log.open('wb') as err, client.makefile('rb') as stream, \
+            subprocess.Popen(args, stdin=server, stdout=server, stderr=err) as process:
+        server.close()
+        client.settimeout(15)
+
+        def command(name, **arguments):
+            request = {'execute': name, 'arguments': arguments}
+            client.sendall((json.dumps(request) + '\n').encode())
+            while True:
+                reply = json.loads(stream.readline())
+                if 'event' in reply:
+                    if reply['event'] == 'COLO_EXIT':
+                        raise RuntimeError(f'Unexpected COLO exit: {reply}')
+                    continue
+                if 'error' in reply:
+                    raise RuntimeError(f'{role} {name}: {reply["error"]}')
+                return reply['return']
+
+        try:
+            if 'QMP' not in json.loads(stream.readline()):
+                raise RuntimeError(f'{role} QMP greeting missing')
+            command('qmp_capabilities')
+            command('migrate-set-capabilities', capabilities=COLO_CAPS)
+            if spice and (not command('query-spice')['enabled'] or
+                          command('qom-get', path='/machine/peripheral/video0',
+                                  property='type') != 'qxl-vga'):
+                raise RuntimeError(f'{role} SPICE/QXL initialization failed')
+            yield command
+        except Exception as exc:
+            raise RuntimeError(f'{role} trace:\n{log.read_text()[-1800:]}') from exc
+        finally:
+            if process.poll() is None:
+                process.kill()
+            process.wait(timeout=10)
+
+
+def verify_quorum(io, temp):
+    # Make the first child's data disagree so a read from only child 0 cannot pass.
+    children = []
+    for i, value in enumerate([0, 0x5a, 0x5a]):
+        path = temp / f'vote{i}.raw'
+        path.write_bytes(bytes([value]) * 4096)
+        children.append({'driver': 'raw', 'file': {'driver': 'file', 'filename': str(path)}})
+    opts = {'driver': 'quorum', 'vote-threshold': 2, 'children': children}
+    run(io, '-r', '-c', 'read -P 0x5a 0 4096', 'json:' + json.dumps(opts))
+    return {'children': 3, 'vote_threshold': 2, 'majority_read': True}
+
+
+def make_disk(img, io, temp, name, test_rbd):
+    if not test_rbd:
+        run(img, 'create', '-f', 'qcow2', str(temp / name), '8M')
+        return {'driver': 'qcow2', 'file.filename': str(temp / name)}
+    # Only for an isolated, disposable loopback cluster. Never use host ceph.conf.
+    conf = temp / 'client.conf'
+    conf.write_text('[global]\nmon host = 127.0.0.1:6789\nauth client required = none\n')
+    identifier = f'qemu-{name}-{uuid.uuid4().hex}'
+    image = f'rbd:testpool/{identifier}:conf={conf}'
+    run(img, 'create', '-f', 'raw', image, '8M')
+    run(io, '-f', 'raw', '-c', 'write -P 0xa5 0 4096', '-c', 'flush', image)
+    run(io, '-r', '-f', 'raw', '-c', 'read -P 0xa5 0 4096', image)
+    return {'driver': 'rbd', 'pool': 'testpool', 'image': identifier, 'conf': str(conf)}
+
+
+def verify_pair(qemu, img, io, temp, accel, spice, test_rbd):
+    for name in ('hidden', 'active'):
+        run(img, 'create', '-f', 'qcow2', str(temp / name), '8M')
+    local = make_disk(img, io, temp, 'primary', test_rbd)
+    base = make_disk(img, io, temp, 'secondary', test_rbd)
+    quorum = 'if=ide,id=disk0,driver=quorum,read-pattern=fifo,vote-threshold=1'
+    primary = ['-drive', quorum + ''.join(f',children.0.{k}={v}' for k, v in local.items())]
+    secondary = [
+        '-drive', 'if=none,id=base' + ''.join(f',{k}={v}' for k, v in base.items()),
+        '-drive', 'if=none,id=replica,driver=replication,mode=secondary,top-id=disk0,'
+                  f'file.driver=qcow2,file.file.filename={temp}/active,'
+                  f'file.backing.driver=qcow2,file.backing.file.filename={temp}/hidden,'
+                  'file.backing.backing=base',
+        '-drive', f'{quorum},children.0=replica']
+    uri = f'unix:{temp}/migration'
+    nbd = str(temp / 'nbd')
+    with vm(qemu, temp, 'secondary', accel, spice, secondary) as dst, \
+            vm(qemu, temp, 'primary', accel, spice, primary) as src:
+        dst('nbd-server-start', addr={'type': 'unix', 'data': {'path': nbd}})
+        dst('nbd-server-add', device='base', writable=True)
+        dst('migrate-incoming', uri=uri)
+        src('blockdev-add', driver='nbd', server={'type': 'unix', 'path': nbd},
+            export='base', **{'node-name': 'mirror'})
+        src('blockdev-add', driver='replication', mode='primary', file='mirror',
+            **{'node-name': 'replica'})
+        src('x-blockdev-change', parent='disk0', node='replica')
+        src('migrate-set-parameters', **{'x-checkpoint-delay': 250})
+        src('cont')
+        src('migrate', uri=uri)
+        deadline = time.monotonic() + 45
+        while time.monotonic() < deadline:
+            time.sleep(0.1)
+            migration = src('query-migrate')
+            if migration['status'] in ('failed', 'cancelled', 'completed'):
+                raise RuntimeError(f'Expected ongoing COLO migration: {migration}')
+            # Count completed state loads, never requests, timer ticks or elapsed time.
+            received = (temp / 'primary.log').read_text().count("Receive 'vmstate-loaded'")
+            sent = (temp / 'secondary.log').read_text().count("Send 'vmstate-loaded'")
+            if min(sent, received) >= MIN_CHECKPOINTS:
+                break
+        else:
+            raise RuntimeError('Timed out waiting for completed COLO checkpoints')
+        modes = [qmp('query-colo-status')['mode'] for qmp in (src, dst)]
+        if migration['status'] != 'colo' or modes != ['primary', 'secondary']:
+            raise RuntimeError(f'Wrong COLO state: {migration}, {modes}')
+        for qmp in (src, dst):
+            status = qmp('query-xen-replication-status')
+            if status['error']:
+                raise RuntimeError(f'Disk replication failed: {status}')
+        return {'accel': accel, 'roles': modes, 'migration': migration['status'],
+                'checkpoint_delay_ms': 250, 'secondary_loaded': sent,
+                'primary_acknowledged': received, 'disk_replication': 'quorum+nbd',
+                'base_disks': [local['driver'], base['driver']], 'spice_qxl': spice}
+
+
+def verify_runtime(qemu, spice, accel, test_rbd):
+    if test_rbd and {name for _, name in socket.if_nameindex()} != {'lo'}:
+        raise RuntimeError('--test-rbd requires an isolated loopback-only network namespace')
+    tools = Path(qemu).resolve().parent
+    img, io = tools / 'qemu-img', tools / 'qemu-io'
+    with tempfile.TemporaryDirectory(prefix='qemu-colo-') as directory:
+        temp = Path(directory)
+        if 'rbd' not in run(img, '--help').split():
+            raise RuntimeError('Ceph RBD driver missing')
+        report = {'quorum': verify_quorum(io, temp), 'rbd_driver': True,
+                  'colo': verify_pair(qemu, img, io, temp, accel, spice, test_rbd)}
+        if test_rbd:
+            report['rbd_io'] = {'images': 2, 'write_flush_reopen_read_bytes': 4096}
+        return report
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--qemu', required=True)
     parser.add_argument('--output', type=Path)
     parser.add_argument('--flavor', choices=('spice', 'colo'), default='spice')
     parser.add_argument('--rpm-package')
+    parser.add_argument('--rpm-file', type=Path, help='Record the tested RPM checksum')
     parser.add_argument('--build-commit')
     parser.add_argument('--rocky-version')
     parser.add_argument('--entrypoints', action='store_true')
+    parser.add_argument('--runtime', action='store_true', help='Run two local test VMs')
+    parser.add_argument('--accel', choices=('tcg', 'kvm'), default='tcg')
+    parser.add_argument('--test-rbd', action='store_true',
+                        help='Create a scratch image on a disposable loopback Ceph testpool')
     args = parser.parse_args()
+    if args.test_rbd and not args.runtime:
+        parser.error('--test-rbd requires --runtime')
     result = verify(args.qemu, args.flavor, args.rpm_package)
     if args.build_commit:
         result['build_commit'] = args.build_commit
     if args.rocky_version:
+        os_release = dict(line.split('=', 1) for line in Path('/etc/os-release').read_text().splitlines()
+                          if '=' in line)
+        if (os_release['ID'].strip('"') != 'rocky' or
+                os_release['VERSION_ID'].strip('"') != args.rocky_version):
+            raise RuntimeError('Installed OS does not match --rocky-version')
         result['rocky_version'] = args.rocky_version
     if args.rpm_package:
         result['rpm_nevra'] = subprocess.check_output(
             ['rpm', '-q', '--qf', '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}', args.rpm_package],
             text=True).strip()
+    if args.rpm_file:
+        if args.rpm_file.name != result.get('rpm_nevra', '') + '.rpm':
+            parser.error('--rpm-file must match the installed --rpm-package')
+        result['rpm_sha256'] = hashlib.sha256(args.rpm_file.read_bytes()).hexdigest()
     if args.entrypoints:
         result['entrypoints'] = verify_entrypoints()
+    if args.runtime:
+        result['runtime'] = verify_runtime(args.qemu, args.flavor == 'spice', args.accel, args.test_rbd)
     report = json.dumps(result, indent=2) + '\n'
     if args.output:
         args.output.write_text(report)
