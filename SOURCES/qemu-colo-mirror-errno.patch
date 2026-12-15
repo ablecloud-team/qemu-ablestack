@@ -21,7 +21,7 @@ the original packet when mirroring fails.
 +    ret = qemu_chr_fe_write_all(&s->chr_out, buf, len);
 +    saved_errno = errno;
 +    if (ret == -1) {
-+        if (saved_errno == EIO && !was_open) {
++        if (!was_open) {
 +            return -ENOTCONN;
 +        }
 +        return saved_errno ? -saved_errno : -EIO;
@@ -61,4 +61,61 @@ the original packet when mirroring fails.
 -        error_report("filter mirror send failed(%s)", strerror(-ret));
 +        error_report("filter mirror send failed(%s) errno=%d",
 +                     strerror(-ret), -ret);
+     }
+--- a/chardev/char-socket.c
++++ b/chardev/char-socket.c
+@@ -114,4 +114,5 @@
+                                         s->write_msgfds,
+                                         s->write_msgfds_num);
++        int saved_errno = errno;
+
+         /* free the written msgfds in any cases
+@@ -133,4 +134,7 @@
+         }
+
++        if (ret < 0) {
++            errno = saved_errno;
++        }
+         return ret;
+     } else {
+--- a/chardev/char.c
++++ b/chardev/char.c
+@@ -115,4 +115,5 @@
+     ChardevClass *cc = CHARDEV_GET_CLASS(s);
+     int res = 0;
++    int saved_errno = 0;
+     *offset = 0;
+
+@@ -131,4 +132,5 @@
+
+         if (res <= 0) {
++            saved_errno = errno;
+             break;
+         }
+@@ -156,4 +158,7 @@
+     }
+     qemu_mutex_unlock(&s->chr_write_lock);
++    if (res < 0) {
++        errno = saved_errno;
++    }
+
+     return res;
+@@ -163,5 +168,5 @@
+ {
+     int offset = 0;
+-    int res;
++    int res, saved_errno;
+
+     if (qemu_chr_replay(s) && replay_mode == REPLAY_MODE_PLAY) {
+@@ -185,4 +190,5 @@
+
+     res = qemu_chr_write_buffer(s, buf, len, &offset, write_all);
++    saved_errno = errno;
+
+     if (qemu_chr_replay(s) && replay_mode == REPLAY_MODE_RECORD) {
+@@ -191,4 +197,5 @@
+
+     if (res < 0) {
++        errno = saved_errno;
+         return res;
      }
