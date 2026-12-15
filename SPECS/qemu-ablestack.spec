@@ -12,7 +12,11 @@ Name:           qemu-ablestack-colo
 Conflicts:      qemu-ablestack
 %endif
 Version:        %{?_version}%{!?_version:11.1.4}
-Release:        %{?_release}%{!?_release:1}
+%if "%{version}" == "10.1.5"
+Release:        %{?_release}%{!?_release:3}
+%else
+Release:        %{?_release}%{!?_release:2}
+%endif
 Summary:        ABLESTACK Custom QEMU (FT/High-Perf)
 
 %if %{with spice}
@@ -30,6 +34,9 @@ Source3:        verify-qemu.py
 Source4:        qemu-entrypoint.py
 %if "%{version}" == "10.1.5"
 Patch0:         qemu-10.1.5-colo-checkpoint-bql.patch
+%endif
+%if "%{version}" == "10.1.5" || "%{version}" == "11.1.4"
+Patch1:         qemu-colo-mirror-errno.patch
 %endif
 
 BuildRequires:  gcc, make, ninja-build, python3-pip, python3-tomli, python3-setuptools, python3-wheel
@@ -207,6 +214,9 @@ fi
 %dir %attr(0700,root,root) %{_localstatedir}/lib/qemu-ablestack
 
 %changelog
+* Tue Dec 15 2026 AbleCloud Admin <admin@ablecloud.io>
+- Preserve chardev write errors across the COLO send coroutine
+
 * Tue Dec 15 2026 AbleCloud Admin <admin@ablecloud.io> - 10.1.5-2
 - Backport the COLO RAM-save BQL fix for repeated TCG checkpoints
 

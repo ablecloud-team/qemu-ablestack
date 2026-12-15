@@ -1,0 +1,64 @@
+Subject: [PATCH] net: retain the chardev write error before returning from COLO send
+
+Both 10.1.5 and 11.1.4 can return -1 with errno set from a socket write.
+Preserve the errno before handing the result to the caller and distinguish
+an unopened endpoint. Do not change the shared chardev API or consume
+the original packet when mirroring fails.
+
+--- a/net/filter-mirror.c
++++ b/net/filter-mirror.c
+@@ -52,4 +52,27 @@
+ } FilterSendCo;
+
++/* Normalize the write result in the sending coroutine.  Its caller can
++ * run other AIO handlers before it inspects the result. */
++static int filter_write(MirrorState *s, const uint8_t *buf, int len)
++{
++    bool was_open = qemu_chr_fe_backend_open(&s->chr_out);
++    int ret, saved_errno;
++
++    errno = 0;
++    ret = qemu_chr_fe_write_all(&s->chr_out, buf, len);
++    saved_errno = errno;
++    if (ret == -1) {
++        if (saved_errno == EIO && !was_open) {
++            return -ENOTCONN;
++        }
++        return saved_errno ? -saved_errno : -EIO;
++    }
++    if (ret >= 0 && ret != len) {
++        error_report("filter short write: %d of %d bytes", ret, len);
++        return -EIO;
++    }
++    return ret;
++}
++
+ static int _filter_send(MirrorState *s,
+                        char *buf,
+@@ -61,5 +84,5 @@
+
+     len = htonl(size);
+-    ret = qemu_chr_fe_write_all(&s->chr_out, (uint8_t *)&len, sizeof(len));
++    ret = filter_write(s, (uint8_t *)&len, sizeof(len));
+     if (ret != sizeof(len)) {
+         goto err;
+@@ -77,5 +100,5 @@
+
+         len = htonl(vnet_hdr_len);
+-        ret = qemu_chr_fe_write_all(&s->chr_out, (uint8_t *)&len, sizeof(len));
++        ret = filter_write(s, (uint8_t *)&len, sizeof(len));
+         if (ret != sizeof(len)) {
+             goto err;
+@@ -83,5 +106,5 @@
+     }
+
+-    ret = qemu_chr_fe_write_all(&s->chr_out, (uint8_t *)buf, size);
++    ret = filter_write(s, (uint8_t *)buf, size);
+     if (ret != size) {
+         goto err;
+@@ -202,3 +225,4 @@
+     if (ret < 0) {
+-        error_report("filter mirror send failed(%s)", strerror(-ret));
++        error_report("filter mirror send failed(%s) errno=%d",
++                     strerror(-ret), -ret);
+     }
