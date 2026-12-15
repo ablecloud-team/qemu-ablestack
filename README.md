@@ -480,7 +480,7 @@ RPM SPEC에 고정된 SHA-256으로 소스를 검사합니다. Rocky 배포판 �
 SPICE 서버 라이브러리는 RPM에 포함하고 실행 파일의 `$ORIGIN/../lib` RUNPATH로 찾습니다.
 
 GitHub Actions의 **ABLESTACK QEMU High-End Release Build** 기본 입력은
-`qemu_version=11.1.4`, `rpm_release=1`, `rocky_target=9.8,9.9`, `build_flavor=spice`입니다.
+`qemu_version=11.1.4`, `rpm_release=4`, `rocky_target=9.8,9.9`, `build_flavor=spice`입니다.
 `all`은 Rocky 10.2와 10.3을 추가합니다. `colo`는 SPICE를 제외하며 `both`는 두 변형을 빌드하고
 양방향 교체와 원본 복구도 검사합니다.
 
@@ -489,10 +489,18 @@ GitHub Actions의 **ABLESTACK QEMU High-End Release Build** 기본 입력은
 모든 OS의 결과와 빌드 커밋, RPM 버전이 일치하면 조직 저장소의 `main`에서 릴리스를 게시합니다.
 체크섬 파일은 `SHA256SUMS-spice-r1`입니다.
 
+### 미러 전송 오류 진단
+
+[이슈 #14](https://github.com/ablecloud-team/qemu-ablestack/issues/14)의 개발 RPM은 10.1.5-5와
+11.1.4-4입니다. 위 설치 예제는 기존 공개 릴리스를 가리킵니다. 새 후보는 미러 전송 실패 시
+기존 메시지 뒤에 숫자 `errno`를 기록합니다. 연결 전 107과 연결 중 쓰기 실패 32를 구분하며,
+구형 로그의 `Operation not permitted`만으로 방화벽이나 권한 문제를 확정하지 않습니다.
+미러 실패 시에도 원본 프레임의 전달 경로는 유지합니다.
+
 ### 10.1.5 후보 검증과 게시
 
 1. 조직 저장소의 `main`에서 `qemu_version=10.1.5`, `rocky_target=9.8,9.9`,
-   `build_flavor=spice`, `rpm_release=2`로 실행합니다. `candidate_run_id`와
+   `build_flavor=spice`, `rpm_release=5`로 실행합니다. `candidate_run_id`와
    `mold_evidence`는 비워 둡니다. SPEC은 [QEMU 원본](https://download.qemu.org/qemu-10.1.5.tar.xz)의
    SHA-256을 확인합니다. 이 실행에서는 후보 아티팩트만 생성합니다.
    10.1.5에만 [QEMU의 COLO RAM 전송 잠금 수정](https://github.com/qemu/qemu/commit/604492a991ee74a910d40ef94482f1d489ae249b)을
