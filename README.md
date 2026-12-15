@@ -6,6 +6,31 @@ SPICE 서버·오디오·채널, QXL, Ceph RBD, quorum, COLO 복제 및 프록�
 `/usr/libexec/qemu-kvm`과 `qemu-kvm` 명령이 같은 실행 파일로 연결되며
 실제 프로세스 이름도 `qemu-kvm`입니다.
 
+## 제품 FT 지원 기준
+
+제품 FT의 최소 버전은 **10.1.5**입니다. 그보다 낮은 버전은 지원하지 않습니다.
+기본 빌드와 Latest는 11.1.4로 유지하며, 10.1.5는 Rocky 9.8·9.9 x86_64용
+SPICE 포함 패키지로 별도 관리합니다. 아래 공통 다운로드와 QMP 예시는 11.1.4 기준입니다.
+
+| 양쪽 QEMU | x-colo | return-path | QMP 판정 |
+| --- | --- | --- | --- |
+| 10.1.5 | 켬 | 끔 | 정상 조회 목록에 x-colo가 켜져 있고 return-path가 꺼져 있거나 생략된 경우 |
+| 11.1.4 | 켬 | 켬 | 두 기능이 모두 명시적으로 켜진 경우 |
+
+두 VM 모두 같은 버전을 사용합니다. 10.1.5에서는 아래 QMP 설정을 사용합니다.
+
+```json
+{"execute":"migrate-set-capabilities","arguments":{"capabilities":[{"capability":"return-path","state":false},{"capability":"x-colo","state":true}]}}
+{"execute":"query-migrate-capabilities"}
+```
+
+조회 실패, 빈 목록, 중복 항목과 잘못된 타입은 실패로 판정합니다.
+10.1.0에서 10.1.5로 업그레이드할 때는 아래 다운로드 예시의 경로와 파일명에서
+`11.1.4`를 `10.1.5`로 바꾸고 해당 릴리스의 체크섬·검증 스크립트를 사용합니다.
+11.1.4에서 10.1.5로 변경하면 다운그레이드가 됩니다. 기존 VM의
+`pc-q35-rhel9.8.0`, `pc-i440fx-rhel7.6.0` 등 배포판 전용 머신 타입은 재시작이나
+이동 전에 반드시 `qemu-kvm -machine help`로 호환성을 확인합니다.
+
 SPICE를 제외한 `qemu-ablestack-colo`와 Rocky 10용 기존 패키지는
 [이전 릴리스 v10.1.0](https://github.com/ablecloud-team/qemu-ablestack/releases/tag/v10.1.0)에서
 [해당 버전 안내](https://github.com/ablecloud-team/qemu-ablestack/blob/64a036ebe0a49be17d28809ccbf193a2d76d6e51/README.md)에 따라 설치합니다.
@@ -463,3 +488,28 @@ GitHub Actions의 **ABLESTACK QEMU High-End Release Build** 기본 입력은
 체크포인트를 확인합니다. 외부 네트워크에서 분리한 컨테이너 두 개가 루프백을 공유해 Ceph RBD를 검사합니다.
 모든 OS의 결과와 빌드 커밋, RPM 버전이 일치하면 조직 저장소의 `main`에서 릴리스를 게시합니다.
 체크섬 파일은 `SHA256SUMS-spice-r1`입니다.
+
+### 10.1.5 후보 검증과 게시
+
+1. 조직 저장소의 `main`에서 `qemu_version=10.1.5`, `rocky_target=9.8,9.9`,
+   `build_flavor=spice`, `rpm_release=1`로 실행합니다. `candidate_run_id`와
+   `mold_evidence`는 비워 둡니다. SPEC은 [QEMU 원본](https://download.qemu.org/qemu-10.1.5.tar.xz)의
+   SHA-256을 확인합니다. 이 실행에서는 후보 아티팩트만 생성합니다.
+2. 두 OS에서 신규 설치와 10.1.0-2 업그레이드를 확인합니다. 검증 JSON의 `runtime`은 KVM,
+   `tcg_runtime`은 TCG, `regression`은 기존 11.1.4 RPM의 반복 시험 결과입니다.
+   `colo.peers`는 주·보조 QMP 실측값입니다. `return_path_omitted`로 생략 여부를 구분합니다.
+   VNC TLS는 전용 Unix 소켓의 VeNCrypt TLS 초기화 및 인증 방식으로 검사합니다.
+3. [이슈 #11](https://github.com/ablecloud-team/qemu-ablestack/issues/11)에 따라 동일한 9.8 후보 RPM을
+   양쪽에 설치합니다. 전용 i440FX 시험 VM과 로컬 QCOW2를 사용해 Mold 장애보호 화면에서
+   최초 등록 → 활성 확인 → 정상 해제 → 원본 프로세스 유지 상태로 재등록 → 활성 확인 → 정상 해제를
+   수행합니다. 보조 VM 이름은 필요하면 영문으로 지정합니다. 수동 방화벽 규칙 없이 자동 포트와
+   해제 후 정리를 확인합니다. 양쪽 Running, 게스트 응답, 역할, 체크포인트, 경고를 기록합니다.
+4. 같은 커밋에서 같은 입력에 성공한 후보 실행 번호를 `candidate_run_id`로 추가합니다.
+   `mold_evidence`는 시험 결과만 담은 JSON 객체입니다. `rpm_sha256`에 9.8 RPM의 해시,
+   `state`에 `colo_running / mirroring / primary`를 기록합니다. 두 차례 모두 성공한 경우에만
+   `mold_ui`, `guest_ok`, `same_pid`, `automatic_ports`, `clean_release`를 true로 지정합니다.
+   `initial`과 `reprotect`는 각각 [보조 송신 횟수, 원본 수신 횟수, filter_mirror_send_failed 경고 수]의
+   정수 배열입니다. 인증 정보와 호스트 식별자는 입력하지 않습니다.
+5. 게시 실행은 기존 후보의 RPM과 검증 보고서를 재사용합니다. 빌드 출처, 체크섬, 양쪽 기능 및
+   완료 응답 5회 이상을 재확인하고 Latest를 유지합니다. Mold Q35 보호 및 실제 호스트 장애 전환·
+   페일백은 이 시험 범위에 포함되지 않습니다.

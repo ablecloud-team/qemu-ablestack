@@ -56,6 +56,9 @@ SPICE server, protocol, audio, channels, and QXL support are disabled.
 %endif
 
 %prep
+%if "%{version}" == "10.1.5"
+echo "1f1209b4db82e6c4417eaf6e7e0b073563572a042d9fb7492b084ba65a9c0693  %{SOURCE0}" | sha256sum -c -
+%endif
 %if "%{version}" == "11.1.4"
 echo "2ec793f6eb71425797906837e05f7539df2ba580810d5bcfcbb06f2dc9b07458  %{SOURCE0}" | sha256sum -c -
 %endif
@@ -110,6 +113,7 @@ SPICE_OPTIONS="--disable-spice --disable-spice-protocol"
     --enable-vhost-user \
     --enable-vhost-vdpa \
     --enable-vnc \
+    --enable-gnutls \
     --enable-vnc-sasl \
     --enable-smartcard \
     --enable-guest-agent \
@@ -200,6 +204,9 @@ fi
 %dir %attr(0700,root,root) %{_localstatedir}/lib/qemu-ablestack
 
 %changelog
+* Tue Dec 15 2026 AbleCloud Admin <admin@ablecloud.io> - 10.1.5-1
+- Pin QEMU 10.1.5 and verify VNC TLS and version-specific COLO capabilities
+
 * Tue Dec 15 2026 AbleCloud Admin <admin@ablecloud.io> - 11.1.4-1
 - Build QEMU 11.1.4 for Rocky 9.8 and 9.9 with SPICE, QXL, RBD and COLO
 - Enable the migration return path required by x-colo

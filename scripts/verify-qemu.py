@@ -15,8 +15,33 @@ import time
 import uuid
 
 
-COLO_CAPS = [{'capability': name, 'state': True} for name in ('return-path', 'x-colo')]
 MIN_CHECKPOINTS = 5
+
+
+def colo_request(version):
+    if tuple(map(int, version.split('.'))) < (10, 1, 5):
+        raise RuntimeError('Product FT requires QEMU 10.1.5 or later')
+    return [{'capability': 'return-path', 'state': version != '10.1.5'},
+            {'capability': 'x-colo', 'state': True}]
+
+
+def check_caps(version, reply):
+    if not isinstance(reply, list):
+        raise RuntimeError('Missing query-migrate-capabilities result')
+    states = {}
+    for item in reply:
+        if (not isinstance(item, dict) or not isinstance(item.get('capability'), str)
+                or not isinstance(item.get('state'), bool) or item['capability'] in states):
+            raise RuntimeError('Malformed migration capability list')
+        states[item['capability']] = item['state']
+    omitted = 'return-path' not in states
+    if omitted and version == '10.1.5':
+        states['return-path'] = False
+    for cap in colo_request(version):
+        if states.get(cap['capability']) is not cap['state']:
+            raise RuntimeError(f"Unexpected {cap['capability']} for QEMU {version}: {states}")
+    return {'x-colo': states['x-colo'], 'return-path': states['return-path'],
+            'return_path_omitted': omitted}
 
 
 def run(qemu, *args, input_text=None):
@@ -31,6 +56,7 @@ def run(qemu, *args, input_text=None):
 def verify(qemu, flavor='spice', rpm_package=None):
     expect_spice = flavor == 'spice'
     version = run(qemu, '--version').splitlines()[0]
+    number = version.split()[3]
     devices = run(qemu, '-device', 'help')
     chardevs = run(qemu, '-chardev', 'help')
     audio = run(qemu, '-audiodev', 'help')
@@ -55,9 +81,10 @@ def verify(qemu, flavor='spice', rpm_package=None):
         {'execute': 'query-commands', 'id': 'commands'},
         {'execute': 'qom-list-types', 'id': 'types'},
         {'execute': 'migrate-set-capabilities', 'arguments': {
-            'capabilities': COLO_CAPS
+            'capabilities': colo_request(number)
         }, 'id': 'enable-colo'},
         {'execute': 'query-migrate-capabilities', 'id': 'capabilities'},
+        {'execute': 'query-vnc', 'id': 'vnc'},
         {'execute': 'quit', 'id': 'quit'},
     ]
     if expect_spice:
@@ -69,7 +96,8 @@ def verify(qemu, flavor='spice', rpm_package=None):
         ] if expect_spice else []
         output = run(
             qemu, '-machine', 'none', '-nodefaults', '-display', 'none', '-S',
-            *spice_args, '-qmp', 'stdio',
+            *spice_args, '-object', 'tls-creds-anon,id=tls,endpoint=server',
+            '-vnc', f'unix:{temp}/vnc.sock,tls-creds=tls', '-qmp', 'stdio',
             input_text='\n'.join(json.dumps(item) for item in requests) + '\n'
         )
     replies = {}
@@ -87,9 +115,9 @@ def verify(qemu, flavor='spice', rpm_package=None):
     commands = {item['name'] for item in replies['commands']}
     if 'x-colo-lost-heartbeat' not in commands:
         raise RuntimeError('Missing COLO heartbeat command')
-    enabled = {item['capability'] for item in replies['capabilities'] if item['state']}
-    if not {'x-colo', 'return-path'} <= enabled:
-        raise RuntimeError('x-colo and return-path must both be enabled')
+    caps = check_caps(number, replies['capabilities'])
+    if not replies['vnc']['enabled'] or replies['vnc']['auth'] != 'vencrypt+tls+none':
+        raise RuntimeError('VNC VeNCrypt TLS initialization failed')
     required_types = {'colo-compare', 'filter-mirror', 'filter-redirector', 'filter-rewriter'}
     if not required_types.issubset({item['name'] for item in replies['types']}):
         raise RuntimeError('Missing COLO proxy objects')
@@ -99,7 +127,7 @@ def verify(qemu, flavor='spice', rpm_package=None):
     elif 'query-spice' in commands:
         raise RuntimeError('COLO-only binary still exposes query-spice')
     return {'version': version, 'flavor': flavor, 'features': {
-        'x-colo': True, 'return-path': True, 'colo-proxy': True, 'spice-server': expect_spice,
+        **caps, 'vnc-tls': True, 'colo-proxy': True, 'spice-server': expect_spice,
         'spice-audio': expect_spice, 'spicevmc': expect_spice,
         'spiceport': expect_spice, 'qxl': expect_spice
     }}
@@ -184,7 +212,9 @@ def vm(qemu, temp, role, accel, spice, drives):
             if 'QMP' not in json.loads(stream.readline()):
                 raise RuntimeError(f'{role} QMP greeting missing')
             command('qmp_capabilities')
-            command('migrate-set-capabilities', capabilities=COLO_CAPS)
+            version = qmp_version(command)
+            command('migrate-set-capabilities', capabilities=colo_request(version))
+            check_caps(version, command('query-migrate-capabilities'))
             if spice and (not command('query-spice')['enabled'] or
                           command('qom-get', path='/machine/peripheral/video0',
                                   property='type') != 'qxl-vga'):
@@ -196,6 +226,11 @@ def vm(qemu, temp, role, accel, spice, drives):
             if process.poll() is None:
                 process.kill()
             process.wait(timeout=10)
+
+
+def qmp_version(command):
+    version = command('query-version')['qemu']
+    return '.'.join(str(version[field]) for field in ('major', 'minor', 'micro'))
 
 
 def verify_quorum(io, temp):
@@ -270,11 +305,21 @@ def verify_pair(qemu, img, io, temp, accel, spice, test_rbd):
         modes = [qmp('query-colo-status')['mode'] for qmp in (src, dst)]
         if migration['status'] != 'colo' or modes != ['primary', 'secondary']:
             raise RuntimeError(f'Wrong COLO state: {migration}, {modes}')
-        for qmp in (src, dst):
+        peers = {}
+        for role, qmp in zip(modes, (src, dst)):
             status = qmp('query-xen-replication-status')
             if status['error']:
                 raise RuntimeError(f'Disk replication failed: {status}')
+            version = qmp_version(qmp)
+            kvm = qmp('query-kvm')['enabled']
+            if kvm is not (accel == 'kvm'):
+                raise RuntimeError(f'{role} accelerator mismatch')
+            peers[role] = {'version': version, 'kvm': kvm,
+                           **check_caps(version, qmp('query-migrate-capabilities'))}
+        if peers['primary']['version'] != peers['secondary']['version']:
+            raise RuntimeError('Mixed QEMU versions')
         return {'accel': accel, 'roles': modes, 'migration': migration['status'],
+                'peers': peers,
                 'checkpoint_delay_ms': 250, 'secondary_loaded': sent,
                 'primary_acknowledged': received, 'disk_replication': 'quorum+nbd',
                 'base_disks': [local['driver'], base['driver']], 'spice_qxl': spice}
@@ -308,14 +353,20 @@ def main():
     parser.add_argument('--entrypoints', action='store_true')
     parser.add_argument('--runtime', action='store_true', help='Run two local test VMs')
     parser.add_argument('--accel', choices=('tcg', 'kvm'), default='tcg')
+    parser.add_argument('--also-tcg', action='store_true')
+    parser.add_argument('--upgraded-from')
     parser.add_argument('--test-rbd', action='store_true',
                         help='Create a scratch image on a disposable loopback Ceph testpool')
     args = parser.parse_args()
     if args.test_rbd and not args.runtime:
         parser.error('--test-rbd requires --runtime')
+    if args.also_tcg and (not args.runtime or args.accel != 'kvm'):
+        parser.error('--also-tcg requires --runtime --accel kvm')
     result = verify(args.qemu, args.flavor, args.rpm_package)
     if args.build_commit:
         result['build_commit'] = args.build_commit
+    if args.upgraded_from:
+        result['upgraded_from'] = args.upgraded_from
     if args.rocky_version:
         os_release = dict(line.split('=', 1) for line in Path('/etc/os-release').read_text().splitlines()
                           if '=' in line)
@@ -335,6 +386,8 @@ def main():
         result['entrypoints'] = verify_entrypoints()
     if args.runtime:
         result['runtime'] = verify_runtime(args.qemu, args.flavor == 'spice', args.accel, args.test_rbd)
+        if args.also_tcg:
+            result['tcg_runtime'] = verify_runtime(args.qemu, args.flavor == 'spice', 'tcg', args.test_rbd)
     report = json.dumps(result, indent=2) + '\n'
     if args.output:
         args.output.write_text(report)
