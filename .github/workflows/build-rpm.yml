@@ -26,6 +26,12 @@ on:
         description: 'RPM revision (increase for changed binaries)'
         required: true
         default: '1'
+      candidate_run_id:
+        description: '10.1.5 only. Leave blank to build. After Mold testing, enter the successful main run ID to publish the exact RPMs.'
+        required: false
+      mold_evidence:
+        description: '10.1.5 promotion only. Sanitized Mold results JSON as documented in README.'
+        required: false
 
 env:
   RPM_RELEASE: ${{ github.event.inputs.rpm_release || '1' }}
@@ -38,7 +44,30 @@ permissions:
   contents: read
 
 jobs:
+  check-inputs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate release parameters and run verifier tests
+        env:
+          VERSION: ${{ inputs.qemu_version }}
+          FLAVOR: ${{ inputs.build_flavor }}
+          TARGET: ${{ inputs.rocky_target }}
+          CANDIDATE: ${{ inputs.candidate_run_id }}
+          MOLD: ${{ inputs.mold_evidence }}
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$RPM_RELEASE" =~ ^[1-9][0-9]*$ ]]
+          if [[ $VERSION == 10.1.5 ]]; then
+            [[ $FLAVOR == spice && $TARGET == 9.8,9.9 ]]
+            [[ -z $CANDIDATE && -z $MOLD || $CANDIDATE =~ ^[0-9]+$ && -n $MOLD ]]
+          else
+            [[ -z $CANDIDATE && -z $MOLD ]]
+          fi
+          python3 -m unittest discover -s tests
+
   build-rpm:
+    needs: check-inputs
+    if: ${{ !inputs.candidate_run_id }}
     env:
       BUILD_FLAVOR: ${{ matrix.flavor }}
     strategy:
@@ -171,9 +200,16 @@ jobs:
         run: sh scripts/check-rpm-integration.sh '${{ matrix.rocky_version }}' "$RPM_RELEASE"
 
   release:
-    needs: [build-rpm, verify-runtime, verify-install]
-    if: ${{ !cancelled() && github.repository == 'ablecloud-team/qemu-ablestack' && github.ref == 'refs/heads/main' && needs.build-rpm.result == 'success' && needs.verify-runtime.result == 'success' && (needs.verify-install.result == 'success' || needs.verify-install.result == 'skipped') }}
+    needs: [check-inputs, build-rpm, verify-runtime, verify-install]
+    if: >-
+      ${{ !cancelled() && github.repository == 'ablecloud-team/qemu-ablestack' &&
+          github.ref == 'refs/heads/main' && needs.check-inputs.result == 'success' &&
+          ((inputs.qemu_version == '10.1.5' && inputs.candidate_run_id != '' && inputs.mold_evidence != '') ||
+           (inputs.qemu_version != '10.1.5' && needs.build-rpm.result == 'success' &&
+            needs.verify-runtime.result == 'success' &&
+            (needs.verify-install.result == 'success' || needs.verify-install.result == 'skipped'))) }}
     permissions:
+      actions: read
       contents: write
     runs-on: ubuntu-latest
     env:
@@ -181,9 +217,22 @@ jobs:
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
+      - name: Check source of tested candidate
+        if: ${{ inputs.candidate_run_id != '' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ inputs.candidate_run_id }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" | jq -e \
+            --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" \
+            '.head_sha == $sha and .head_branch == "main" and .head_repository.full_name == $repo
+             and .event == "workflow_dispatch" and .path == ".github/workflows/build-rpm.yml"
+             and .conclusion == "success"'
       - name: Collect Verified RPMs
         uses: actions/download-artifact@v4
         with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: ${{ inputs.candidate_run_id || github.run_id }}
           pattern: qemu-*-r${{ env.RPM_RELEASE }}-rocky-*
           path: dist/
           merge-multiple: true
@@ -198,10 +247,13 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           QEMU_VERSION: ${{ github.event.inputs.qemu_version }}
+          BUILD_RUN: ${{ inputs.candidate_run_id || github.run_id }}
+          MOLD_EVIDENCE: ${{ inputs.mold_evidence }}
           TARGETS: ${{ github.event.inputs.rocky_target == 'all' && '9.8,9.9,10.2,10.3' || '9.8,9.9' }}
         run: |
           for flavor in $FLAVORS; do
             python3 scripts/publish-release.py --repo "$GITHUB_REPOSITORY" \
               --version "$QEMU_VERSION" --flavor "$flavor" --rpm-release "$RPM_RELEASE" \
+              --build-run "$BUILD_RUN" --publish-run "$GITHUB_RUN_ID" \
               --commit "$GITHUB_SHA" --targets "$TARGETS" --dist "dist/$flavor"
           done

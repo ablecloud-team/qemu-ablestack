@@ -28,7 +28,31 @@ docker exec "$vm" sh scripts/pin-rocky-repositories.sh "$rocky"
 docker exec "$vm" dnf install -y epel-release python3 qemu-kvm-core
 rpms=(dist/"$flavor"/*.rpm)
 [[ ${#rpms[@]} == 1 && -f ${rpms[0]} ]]
-docker exec "$vm" dnf install -y "./${rpms[0]}"
+extra=()
+if [[ ${rpms[0]} == dist/spice/qemu-ablestack-10.1.5-* ]]; then
+    [[ $accel == kvm ]]
+    case $rocky in
+        9.8) old_hash=88fccd909d026def70162b2104e6ae66afe24a03e3833fc7a68669ee71763fe0
+             current_hash=911757e61442a2f09c791e1fef19bcfa15a2a314ac347f2a57afa22fdea43aaa ;;
+        9.9) old_hash=2f2b4cc481cd924d32ed839f0902ca12f90b760bc3c4c48853065f4dd4e3efb0
+             current_hash=3ea5e1d2844f38bfbae1154b2ae161d49ce4fed9fcbdc6dfa6f57419d23ec8ec ;;
+        *) exit 1 ;;
+    esac
+    mkdir -p baseline
+    old="qemu-ablestack-10.1.0-2.el${rocky/./_}.x86_64"
+    current="qemu-ablestack-11.1.4-1.el${rocky/./_}.x86_64"
+    releases=https://github.com/ablecloud-team/qemu-ablestack/releases/download
+    curl -fsSL --retry 4 "$releases/v10.1.0/$old.rpm" -o "baseline/$old.rpm"
+    curl -fsSL --retry 4 "$releases/v11.1.4/$current.rpm" -o "baseline/$current.rpm"
+    printf '%s  baseline/%s.rpm\n' "$old_hash" "$old" "$current_hash" "$current" | sha256sum -c -
+    docker exec "$vm" dnf install -y "./baseline/$old.rpm"
+    before=$(docker exec "$vm" rpm -q qemu-ablestack)
+    [[ $before == "$old" ]]
+    docker exec "$vm" dnf upgrade -y "./${rpms[0]}"
+    extra=(--also-tcg --upgraded-from "$before")
+else
+    docker exec "$vm" dnf install -y "./${rpms[0]}"
+fi
 docker network disconnect bridge "$vm"
 cluster=$(docker run -d --network "container:$vm" --entrypoint /bin/bash \
     -v "$PWD/scripts/test-ceph.sh:/test-ceph.sh:ro" "$ceph_image" /test-ceph.sh)
@@ -42,5 +66,21 @@ docker exec "$vm" python3 scripts/verify-qemu.py --qemu /usr/libexec/qemu-kvm \
     --flavor "$flavor" --rpm-package "$package" --rpm-file "${rpms[0]}" \
     --entrypoints --runtime --test-rbd \
     --accel "$accel" --rocky-version "$rocky" --build-commit "$GITHUB_SHA" \
-    --output "/tmp/$report"
+    "${extra[@]}" --output "/tmp/$report"
 docker cp "$vm:/tmp/$report" "dist/$flavor/$report"
+if [[ -n ${current:-} ]]; then
+    # Exercise the published 11.1.4 binary with the updated verifier and the same Ceph fixture.
+    docker exec "$vm" dnf --disablerepo='*' upgrade -y "./baseline/$current.rpm"
+    docker exec "$vm" python3 scripts/verify-qemu.py --qemu /usr/libexec/qemu-kvm \
+        --flavor spice --rpm-package qemu-ablestack --rpm-file "baseline/$current.rpm" \
+        --entrypoints --runtime --test-rbd --accel kvm --also-tcg --rocky-version "$rocky" \
+        --output /tmp/regression.json
+    docker cp "$vm:/tmp/regression.json" baseline/regression.json
+    python3 - "dist/$flavor/$report" <<'PY'
+import json, pathlib, sys
+report = pathlib.Path(sys.argv[1])
+data = json.loads(report.read_text())
+data['regression'] = json.loads(pathlib.Path('baseline/regression.json').read_text())
+report.write_text(json.dumps(data, indent=2) + '\n')
+PY
+fi
