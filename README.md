@@ -26,7 +26,7 @@ SPICE 포함 패키지로 별도 관리합니다. 아래 공통 다운로드와 
 
 조회 실패, 빈 목록, 중복 항목과 잘못된 타입은 실패로 판정합니다.
 10.1.0에서 10.1.5로 업그레이드할 때는 아래 다운로드 예시의 경로와 파일명에서
-`11.1.4`를 `10.1.5`로 바꾸고 해당 릴리스의 체크섬·검증 스크립트를 사용합니다.
+`11.1.4-1`을 `10.1.5-2`로 바꾸고 태그는 `v10.1.5`, 체크섬과 검증 스크립트는 `r2`를 사용합니다.
 11.1.4에서 10.1.5로 변경하면 다운그레이드가 됩니다. 기존 VM의
 `pc-q35-rhel9.8.0`, `pc-i440fx-rhel7.6.0` 등 배포판 전용 머신 타입은 재시작이나
 이동 전에 반드시 `qemu-kvm -machine help`로 호환성을 확인합니다.
@@ -492,9 +492,12 @@ GitHub Actions의 **ABLESTACK QEMU High-End Release Build** 기본 입력은
 ### 10.1.5 후보 검증과 게시
 
 1. 조직 저장소의 `main`에서 `qemu_version=10.1.5`, `rocky_target=9.8,9.9`,
-   `build_flavor=spice`, `rpm_release=1`로 실행합니다. `candidate_run_id`와
+   `build_flavor=spice`, `rpm_release=2`로 실행합니다. `candidate_run_id`와
    `mold_evidence`는 비워 둡니다. SPEC은 [QEMU 원본](https://download.qemu.org/qemu-10.1.5.tar.xz)의
    SHA-256을 확인합니다. 이 실행에서는 후보 아티팩트만 생성합니다.
+   10.1.5에만 [QEMU의 COLO RAM 전송 잠금 수정](https://github.com/qemu/qemu/commit/604492a991ee74a910d40ef94482f1d489ae249b)을
+   적용합니다. 첫 후보에서 TCG가 최초 체크포인트 뒤 멈춰 RAM 저장이 끝날 때까지
+   BQL을 유지하도록 수정했습니다. 10.1.5의 return-path 설정은 그대로 비활성입니다.
 2. 두 OS에서 신규 설치와 10.1.0-2 업그레이드를 확인합니다. 검증 JSON의 `runtime`은 KVM,
    `tcg_runtime`은 TCG, `regression`은 기존 11.1.4 RPM의 반복 시험 결과입니다.
    `colo.peers`는 주·보조 QMP 실측값입니다. `return_path_omitted`로 생략 여부를 구분합니다.
