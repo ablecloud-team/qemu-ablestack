@@ -13,9 +13,9 @@ Conflicts:      qemu-ablestack
 %endif
 Version:        %{?_version}%{!?_version:11.1.4}
 %if "%{version}" == "10.1.5"
-Release:        %{?_release}%{!?_release:4}
+Release:        %{?_release}%{!?_release:5}
 %else
-Release:        %{?_release}%{!?_release:3}
+Release:        %{?_release}%{!?_release:4}
 %endif
 Summary:        ABLESTACK Custom QEMU (FT/High-Perf)
 

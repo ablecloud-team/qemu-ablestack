@@ -119,3 +119,22 @@ the original packet when mirroring fails.
 +        errno = saved_errno;
          return res;
      }
+--- a/chardev/char-io.c
++++ b/chardev/char-io.c
+@@ -158,4 +158,5 @@
+                              .iov_len = len - offset };
+
++        errno = 0;
+         ret = qio_channel_writev_full(
+             ioc, &iov, 1,
+@@ -169,5 +170,9 @@
+             return -1;
+         } else if (ret < 0) {
+-            errno = EINVAL;
++            /* QIO may wrap a real socket error or return an error
++             * without setting errno. Only ERR_BLOCK requests a retry. */
++            if (!errno || errno == EAGAIN) {
++                errno = EIO;
++            }
+             return -1;
+         }
