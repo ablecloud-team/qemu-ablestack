@@ -28,6 +28,9 @@ Source2:        https://www.spice-space.org/download/releases/spice-protocol-%{s
 %endif
 Source3:        verify-qemu.py
 Source4:        qemu-entrypoint.py
+%if "%{version}" == "10.1.5"
+Patch0:         qemu-10.1.5-colo-checkpoint-bql.patch
+%endif
 
 BuildRequires:  gcc, make, ninja-build, python3-pip, python3-tomli, python3-setuptools, python3-wheel
 BuildRequires:  glib2-devel, pixman-devel, zlib-devel, libfdt-devel
@@ -62,7 +65,7 @@ echo "1f1209b4db82e6c4417eaf6e7e0b073563572a042d9fb7492b084ba65a9c0693  %{SOURCE
 %if "%{version}" == "11.1.4"
 echo "2ec793f6eb71425797906837e05f7539df2ba580810d5bcfcbb06f2dc9b07458  %{SOURCE0}" | sha256sum -c -
 %endif
-%autosetup -n qemu-%{version}
+%autosetup -p1 -n qemu-%{version}
 %if %{with spice}
 printf '%s  %s\n' \
     0a6ec9528f05371261bbb2d46ff35e7b5c45ff89bb975a99af95a5f20ff4717d %{SOURCE1} \
@@ -204,6 +207,9 @@ fi
 %dir %attr(0700,root,root) %{_localstatedir}/lib/qemu-ablestack
 
 %changelog
+* Tue Dec 15 2026 AbleCloud Admin <admin@ablecloud.io> - 10.1.5-2
+- Backport the COLO RAM-save BQL fix for repeated TCG checkpoints
+
 * Tue Dec 15 2026 AbleCloud Admin <admin@ablecloud.io> - 10.1.5-1
 - Pin QEMU 10.1.5 and verify VNC TLS and version-specific COLO capabilities
 

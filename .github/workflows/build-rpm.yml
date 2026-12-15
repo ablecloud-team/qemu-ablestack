@@ -90,7 +90,7 @@ jobs:
 
       - name: Enable Repositories and Install All Dependencies
         run: |
-          dnf install -y dnf-plugins-core epel-release rpm-build rpmdevtools wget git
+          dnf install -y dnf-plugins-core epel-release rpm-build rpmdevtools wget git patch
           dnf makecache
           set --
           if [ "$BUILD_FLAVOR" = colo ]; then set -- --define '_without_spice 1'; fi
@@ -111,6 +111,7 @@ jobs:
                 wget --tries=3 --timeout=60 "$source_url" -P "$HOME/rpmbuild/SOURCES/"
               done
           cp scripts/verify-qemu.py scripts/qemu-entrypoint.py "$HOME/rpmbuild/SOURCES/"
+          cp SOURCES/*.patch "$HOME/rpmbuild/SOURCES/"
 
       - name: Execute RPM Build
         env:
