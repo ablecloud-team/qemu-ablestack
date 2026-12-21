@@ -1,5 +1,7 @@
 # QEMU 11.1.4 COLO 원본 메모리 누수 개선 계획
 
+**시험 범위 변경** — 2026년 12월 21일 운영자 요청에 따라 아래 원안의 24시간 제안을 안정화 후 10분 이상 실측으로 변경했다. 격리 시험의 1,200회 기준은 유지한다. [검증 및 전환 절차](colo-vmdesc-upgrade.md)를 참고한다.
+
 [업스트림 이슈 #16](https://github.com/ablecloud-team/qemu-ablestack/issues/16) · [검토한 main 커밋 35a50eb](https://github.com/ablecloud-team/qemu-ablestack/tree/35a50eb7850dc44fdef587e8886ca5a1028a2bcb) · [기존 공개 RPM](https://github.com/ablecloud-team/qemu-ablestack/releases/tag/v11.1.4)
 
 **권고 우선순위는 P1이다.** 원본 QEMU가 COLO에 진입할 때 최초 전송에 사용한 JSON 작성기를 해제한다. 11.1.4-5를 후보로 만들고, 예열 뒤의 완료 횟수별 메모리 증가율과 실제 장애 전환을 확인한 뒤 공개한다. 이미 실행 중인 FT 쌍은 프로세스 교체가 필요하다.

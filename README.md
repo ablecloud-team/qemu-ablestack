@@ -6,6 +6,10 @@ SPICE 서버·오디오·채널, QXL, Ceph RBD, quorum, COLO 복제 및 프록�
 `/usr/libexec/qemu-kvm`과 `qemu-kvm` 명령이 같은 실행 파일로 연결되며
 실제 프로세스 이름도 `qemu-kvm`입니다.
 
+11.1.4-5는 COLO 원본에서 체크포인트마다 장치 설명이 누적되는 문제를 수정합니다.
+이미 실행 중인 원본은 패키지를 설치한 뒤에도 기존 코드를 사용합니다.
+보호된 VM은 [역할 전환과 프로세스 교체 절차](docs/colo-vmdesc-upgrade.md)를 먼저 확인하세요.
+
 ## 제품 FT 지원 기준
 
 제품 FT의 최소 버전은 **10.1.5**입니다. 그보다 낮은 버전은 지원하지 않습니다.
@@ -26,7 +30,7 @@ SPICE 포함 패키지로 별도 관리합니다. 아래 공통 다운로드와 
 
 조회 실패, 빈 목록, 중복 항목과 잘못된 타입은 실패로 판정합니다.
 10.1.0에서 10.1.5로 업그레이드할 때는 아래 다운로드 예시의 경로와 파일명에서
-`11.1.4-1`을 `10.1.5-2`로 바꾸고 태그는 `v10.1.5`, 체크섬과 검증 스크립트는 `r2`를 사용합니다.
+`11.1.4-5`을 `10.1.5-5`로 바꾸고 태그는 `v10.1.5`, 체크섬과 검증 스크립트는 `r5`를 사용합니다.
 11.1.4에서 10.1.5로 변경하면 다운그레이드가 됩니다. 기존 VM의
 `pc-q35-rhel9.8.0`, `pc-i440fx-rhel7.6.0` 등 배포판 전용 머신 타입은 재시작이나
 이동 전에 반드시 `qemu-kvm -machine help`로 호환성을 확인합니다.
@@ -81,8 +85,8 @@ git rev-list --left-right --count main...upstream/main  # 정상: 0 0
 
 | Rocky Linux x86_64 | SPICE·QXL, RBD, COLO 포함 | 설치 후 검증 |
 | --- | --- | --- |
-| 9.8 | [qemu-ablestack-11.1.4-1.el9_8.x86_64.rpm](https://github.com/ablecloud-team/qemu-ablestack/releases/download/v11.1.4/qemu-ablestack-11.1.4-1.el9_8.x86_64.rpm) | [검증 JSON](https://github.com/ablecloud-team/qemu-ablestack/releases/download/v11.1.4/verification-spice-r1-rocky-9.8.json) |
-| 9.9 | [qemu-ablestack-11.1.4-1.el9_9.x86_64.rpm](https://github.com/ablecloud-team/qemu-ablestack/releases/download/v11.1.4/qemu-ablestack-11.1.4-1.el9_9.x86_64.rpm) | [검증 JSON](https://github.com/ablecloud-team/qemu-ablestack/releases/download/v11.1.4/verification-spice-r1-rocky-9.9.json) |
+| 9.8 | [qemu-ablestack-11.1.4-5.el9_8.x86_64.rpm](https://github.com/ablecloud-team/qemu-ablestack/releases/download/v11.1.4/qemu-ablestack-11.1.4-5.el9_8.x86_64.rpm) | [검증 JSON](https://github.com/ablecloud-team/qemu-ablestack/releases/download/v11.1.4/verification-spice-r5-rocky-9.8.json) |
+| 9.9 | [qemu-ablestack-11.1.4-5.el9_9.x86_64.rpm](https://github.com/ablecloud-team/qemu-ablestack/releases/download/v11.1.4/qemu-ablestack-11.1.4-5.el9_9.x86_64.rpm) | [검증 JSON](https://github.com/ablecloud-team/qemu-ablestack/releases/download/v11.1.4/verification-spice-r5-rocky-9.9.json) |
 
 | 설치 항목 | 경로 또는 이름 |
 | --- | --- |
@@ -122,7 +126,7 @@ esac
 flavor=spice
 package=qemu-ablestack
 
-checksum_file="SHA256SUMS-${flavor}-r1"
+checksum_file="SHA256SUMS-${flavor}-r5"
 major=${VERSION_ID%%.*}
 case "$VERSION_ID" in
   9.9) repo_root="https://dl.rockylinux.org/pub/rocky/$VERSION_ID" ;;
@@ -148,7 +152,7 @@ dnf_target=(sudo dnf --setopt="reposdir=$work_dir/repos,/etc/yum.repos.d"
 "${dnf_target[@]}" install -y epel-release curl python3
 
 release_url=https://github.com/ablecloud-team/qemu-ablestack/releases/download/v11.1.4
-rpm_file="${package}-11.1.4-1.el${VERSION_ID//./_}.x86_64.rpm"
+rpm_file="${package}-11.1.4-5.el${VERSION_ID//./_}.x86_64.rpm"
 curl -fL --retry 3 "$release_url/$rpm_file" -o "$rpm_file"
 curl -fL --retry 3 "$release_url/$checksum_file" -o "$checksum_file"
 awk -v file="$rpm_file" '$2 == file || $2 == "./" file {print}' \
@@ -189,7 +193,7 @@ rpm -q "$package"
 qemu-kvm --version
 ```
 
-위 명령은 같은 변형의 업그레이드에 사용합니다. 동일한 `11.1.4-1.elX_Y`를
+위 명령은 같은 변형의 업그레이드에 사용합니다. 동일한 `11.1.4-5.elX_Y`를
 이미 설치했다면 업그레이드할 항목이 없습니다.
 동일 RPM을 복구 설치할 때는 유지보수 상태에서 다음 명령을 사용합니다.
 
@@ -210,7 +214,8 @@ qemu-kvm --version
 
 OS 마이너 버전이 바뀌면 해당 OS에 맞는 RPM을 다시 선택합니다.
 
-패키지 갱신은 이미 실행 중인 QEMU 프로세스를 교체하지 않습니다. 검증 후
+패키지 갱신은 이미 실행 중인 QEMU 프로세스를 교체하지 않습니다. 보호 중인 쌍은
+[계획 전환 절차](docs/colo-vmdesc-upgrade.md)를 따릅니다. 일반 VM은 검증 후
 VM을 완전히 종료했다가 새로 시작해야 새 실행 파일을 사용합니다. 게스트 OS
 안에서 재부팅하는 것만으로는 QEMU 프로세스가 바뀌지 않습니다.
 
@@ -255,8 +260,8 @@ flavor=spice
 package=qemu-ablestack
 
 release_url=https://github.com/ablecloud-team/qemu-ablestack/releases/download/v11.1.4
-verifier="verify-qemu-${flavor}-r1.py"
-checksum_file="SHA256SUMS-${flavor}-r1"
+verifier="verify-qemu-${flavor}-r5.py"
+checksum_file="SHA256SUMS-${flavor}-r5"
 curl -fL --retry 3 "$release_url/$verifier" -o "$verifier"
 curl -fL --retry 3 "$release_url/$checksum_file" -o "$checksum_file"
 awk -v file="$verifier" '$2 == file || $2 == "./" file {print}' \
@@ -480,19 +485,19 @@ RPM SPEC에 고정된 SHA-256으로 소스를 검사합니다. Rocky 배포판 �
 SPICE 서버 라이브러리는 RPM에 포함하고 실행 파일의 `$ORIGIN/../lib` RUNPATH로 찾습니다.
 
 GitHub Actions의 **ABLESTACK QEMU High-End Release Build** 기본 입력은
-`qemu_version=11.1.4`, `rpm_release=4`, `rocky_target=9.8,9.9`, `build_flavor=spice`입니다.
+`qemu_version=11.1.4`, `rpm_release=5`, `rocky_target=9.8,9.9`, `build_flavor=spice`입니다.
 `all`은 Rocky 10.2와 10.3을 추가합니다. `colo`는 SPICE를 제외하며 `both`는 두 변형을 빌드하고
 양방향 교체와 원본 복구도 검사합니다.
 
 빌드 후 새 Rocky 컨테이너에 RPM을 설치해 실제 진입점, 프로세스 이름, quorum, COLO 역할 및
 체크포인트를 확인합니다. 외부 네트워크에서 분리한 컨테이너 두 개가 루프백을 공유해 Ceph RBD를 검사합니다.
-모든 OS의 결과와 빌드 커밋, RPM 버전이 일치하면 조직 저장소의 `main`에서 릴리스를 게시합니다.
-체크섬 파일은 `SHA256SUMS-spice-r1`입니다.
+11.1.4는 조직 `main`에서 후보를 만든 뒤 [장기 회귀 시험과 Europa 검증](docs/colo-vmdesc-upgrade.md)을 통과한 동일 RPM을 게시합니다.
+체크섬 파일은 `SHA256SUMS-spice-r5`입니다.
 
 ### 미러 전송 오류 진단
 
-[이슈 #14](https://github.com/ablecloud-team/qemu-ablestack/issues/14)의 개발 RPM은 10.1.5-5와
-11.1.4-4입니다. 위 설치 예제는 기존 공개 릴리스를 가리킵니다. 새 후보는 미러 전송 실패 시
+[이슈 #14](https://github.com/ablecloud-team/qemu-ablestack/issues/14)의 수정은 10.1.5-5와
+11.1.4-4부터 포함됩니다. 미러 전송 실패 시
 기존 메시지 뒤에 숫자 `errno`를 기록합니다. 연결 전 107과 연결 중 쓰기 실패 32를 구분하며,
 구형 로그의 `Operation not permitted`만으로 방화벽이나 권한 문제를 확정하지 않습니다.
 미러 실패 시에도 원본 프레임의 전달 경로는 유지합니다.
