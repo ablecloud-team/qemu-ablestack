@@ -5,6 +5,7 @@ import argparse
 from contextlib import contextmanager
 import hashlib
 import json
+import math
 from pathlib import Path
 import select
 import shutil
@@ -179,12 +180,14 @@ def verify_process(entry, target):
 
 
 @contextmanager
-def vm(qemu, temp, role, accel, spice, drives):
+def vm(qemu, temp, role, accel, spice, drives, *, memory_test=False):
     """Keep QMP off the network, and collect each side's trace separately."""
     log = temp / f'{role}.log'
     args = [qemu, '-name', role, '-machine', f'pc,accel={accel}', '-m', '64M',
             '-nodefaults', '-display', 'none', '-nic', 'none', '-qmp', 'stdio',
             '-trace', 'enable=colo_*', *drives]
+    if memory_test:
+        args += ['-smp', '2']
     if spice:
         args += ['-spice', f'unix=on,addr={temp}/{role}.spice,disable-ticketing=on',
                  '-device', 'qxl-vga,id=video0', '-audiodev', 'spice,id=audio0']
@@ -219,6 +222,7 @@ def vm(qemu, temp, role, accel, spice, drives):
                           command('qom-get', path='/machine/peripheral/video0',
                                   property='type') != 'qxl-vga'):
                 raise RuntimeError(f'{role} SPICE/QXL initialization failed')
+            command.pid = process.pid
             yield command
         except Exception as exc:
             raise RuntimeError(f'{role} trace:\n{log.read_text()[-1800:]}') from exc
@@ -260,7 +264,133 @@ def make_disk(img, io, temp, name, test_rbd):
     return {'driver': 'rbd', 'pool': 'testpool', 'image': identifier, 'conf': str(conf)}
 
 
-def verify_pair(qemu, img, io, temp, accel, spice, test_rbd):
+MEMORY_MARKS = (50, 100, 200, 500, 750, 1000, 1200)
+BASELINE_MARKS = MEMORY_MARKS[:4]
+
+
+def memory_sample(pid):
+    proc = Path('/proc') / str(pid)
+    # comm can contain spaces or parentheses. Field 22 is process start time.
+    start = (proc / 'stat').read_text().rsplit(')', 1)[1].split()[19]
+    fields = {}
+    for line in (proc / 'smaps_rollup').read_text().splitlines():
+        key, _, value = line.partition(':')
+        if key in ('Pss_Anon', 'SwapPss'):
+            number, unit = value.split()
+            if unit != 'kB':
+                raise RuntimeError('Unexpected smaps units')
+            fields[key] = int(number)
+    return {'pid': pid, 'start_ticks': int(start), 'anon_kib': fields['Pss_Anon'],
+            'swap_kib': fields['SwapPss']}
+
+
+def trace_count(stream, marker):
+    """Consume new, complete records. A partial last line belongs to the next poll."""
+    count = 0
+    while True:
+        pos = stream.tell()
+        line = stream.readline()
+        if not line.endswith(b'\n'):
+            stream.seek(pos)
+            return count
+        count += marker in line
+
+
+def paired_status(src, dst):
+    if src('query-migrate')['status'] != 'colo':
+        raise RuntimeError('Left COLO migration during sampling')
+    for command, role in ((src, 'primary'), (dst, 'secondary')):
+        if command('query-colo-status')['mode'] != role:
+            raise RuntimeError(f'Lost {role} role')
+        if command('query-xen-replication-status')['error']:
+            raise RuntimeError(f'{role} replication failed')
+
+
+def observe_memory(temp, src, dst, delay, marks=MEMORY_MARKS):
+    """Use completed, matched loads as the independent variable, never timer ticks."""
+    started = progress = time.monotonic()
+    deadline = started + 90 + marks[-1] * (delay / 1000 + 0.35)
+    samples = []
+    received = sent = 0
+    with (temp / 'primary.log').open('rb') as p, (temp / 'secondary.log').open('rb') as s:
+        while len(samples) < len(marks):
+            now = time.monotonic()
+            if now > deadline or now - progress > max(60, delay / 100):
+                raise RuntimeError(f'COLO checkpoint timeout ({sent} sent, {received} received)')
+            previous = min(sent, received)
+            received += trace_count(p, b"Receive 'vmstate-loaded'")
+            sent += trace_count(s, b"Send 'vmstate-loaded'")
+            if min(sent, received) > previous:
+                progress = now
+            if sent == received and received >= marks[len(samples)]:
+                paired_status(src, dst)
+                samples.append({'sent': sent, 'received': received,
+                                'elapsed_s': round(now - started, 3),
+                                'primary': memory_sample(src.pid),
+                                'secondary': memory_sample(dst.pid)})
+            else:
+                time.sleep(min(0.2, max(0.005, delay / 5000)))
+    return {'delay_ms': delay, 'samples': samples,
+            'executables': {role: hashlib.sha256(Path(f'/proc/{q.pid}/exe').read_bytes()).hexdigest()
+                            for role, q in (('primary', src), ('secondary', dst))}}
+
+
+def memory_rate(trial, marks=MEMORY_MARKS):
+    """Validate a single uninterrupted trial and return KiB per 1,000 completions."""
+    samples = trial['samples']
+    if len(samples) != len(marks):
+        raise ValueError('Missing COLO memory samples')
+    last_count, last_time = 0, 0
+    identities = {}
+    for row, mark in zip(samples, marks):
+        n, elapsed = row['received'], row['elapsed_s']
+        if (type(n) is not int or type(row['sent']) is not int or n != row['sent']
+                or n < mark or n <= last_count or type(elapsed) not in (float, int)
+                or not math.isfinite(elapsed) or elapsed <= last_time):
+            raise ValueError('Unpaired or out-of-order COLO samples')
+        last_count, last_time = n, elapsed
+        for role in ('primary', 'secondary'):
+            vm = row[role]
+            identity = (vm['pid'], vm['start_ticks'])
+            if (not all(type(x) is int and x > 0 for x in (*identity, vm['anon_kib']))
+                    or type(vm['swap_kib']) is not int or vm['swap_kib'] != 0
+                    or identities.setdefault(role, identity) != identity):
+                raise ValueError(f'{role} changed, swapped or has invalid memory statistics')
+    if identities['primary'][0] == identities['secondary'][0]:
+        raise ValueError('Both samples came from one process')
+    count = samples[-1]['received'] - samples[0]['received']
+    if count < (1000 if marks == MEMORY_MARKS else 400):
+        raise ValueError('Too few paired checkpoints after warmup')
+    return (samples[-1]['primary']['anon_kib'] - samples[0]['primary']['anon_kib']) * 1000 / count
+
+
+def validate_memory(control, candidate):
+    for trial in (control, candidate):
+        if trial['delay_ms'] != 10 or trial['executables']['primary'] != trial['executables']['secondary']:
+            raise ValueError('Inconsistent memory comparison')
+    if control['executables']['primary'] == candidate['executables']['primary']:
+        raise ValueError('Expected distinct control and candidate binaries')
+    before, after = memory_rate(control, BASELINE_MARKS), memory_rate(candidate)
+    if before < 32 * 1024:
+        raise ValueError('Control did not reproduce the leak')
+    if after > min(5 * 1024, before * 0.05):
+        raise ValueError('Excessive anonymous memory growth')
+    return before, after
+
+
+def memory_trial(qemu, spice, marks):
+    if not Path('/dev/kvm').exists():
+        raise RuntimeError('The COLO memory trial requires KVM')
+    tools = Path(qemu).resolve().parent
+    with tempfile.TemporaryDirectory(prefix='qemu-memory-') as directory:
+        trial = verify_pair(qemu, tools / 'qemu-img', tools / 'qemu-io', Path(directory),
+                            'kvm', spice, False, memory_marks=marks, delay=10)
+    memory_rate(trial, marks)
+    return trial
+
+
+def verify_pair(qemu, img, io, temp, accel, spice, test_rbd, *,
+                memory_marks=None, delay=250, secondary_qemu=None):
     for name in ('hidden', 'active'):
         run(img, 'create', '-f', 'qcow2', str(temp / name), '8M')
     local = make_disk(img, io, temp, 'primary', test_rbd)
@@ -276,8 +406,12 @@ def verify_pair(qemu, img, io, temp, accel, spice, test_rbd):
         '-drive', f'{quorum},children.0=replica']
     uri = f'unix:{temp}/migration'
     nbd = str(temp / 'nbd')
-    with vm(qemu, temp, 'secondary', accel, spice, secondary) as dst, \
-            vm(qemu, temp, 'primary', accel, spice, primary) as src:
+    with vm(secondary_qemu or qemu, temp, 'secondary', accel, spice, secondary,
+            memory_test=bool(memory_marks)) as dst, \
+            vm(qemu, temp, 'primary', accel, spice, primary,
+               memory_test=bool(memory_marks)) as src:
+        if qmp_version(src) != qmp_version(dst):
+            raise RuntimeError('Mixed QEMU versions')
         dst('nbd-server-start', addr={'type': 'unix', 'data': {'path': nbd}})
         dst('nbd-server-add', device='base', writable=True)
         dst('migrate-incoming', uri=uri)
@@ -286,9 +420,11 @@ def verify_pair(qemu, img, io, temp, accel, spice, test_rbd):
         src('blockdev-add', driver='replication', mode='primary', file='mirror',
             **{'node-name': 'replica'})
         src('x-blockdev-change', parent='disk0', node='replica')
-        src('migrate-set-parameters', **{'x-checkpoint-delay': 250})
+        src('migrate-set-parameters', **{'x-checkpoint-delay': delay})
         src('cont')
         src('migrate', uri=uri)
+        if memory_marks:
+            return observe_memory(temp, src, dst, delay, memory_marks)
         deadline = time.monotonic() + 45
         while time.monotonic() < deadline:
             time.sleep(0.1)
@@ -320,7 +456,7 @@ def verify_pair(qemu, img, io, temp, accel, spice, test_rbd):
             raise RuntimeError('Mixed QEMU versions')
         return {'accel': accel, 'roles': modes, 'migration': migration['status'],
                 'peers': peers,
-                'checkpoint_delay_ms': 250, 'secondary_loaded': sent,
+                'checkpoint_delay_ms': delay, 'secondary_loaded': sent,
                 'primary_acknowledged': received, 'disk_replication': 'quorum+nbd',
                 'base_disks': [local['driver'], base['driver']], 'spice_qxl': spice}
 
@@ -354,6 +490,8 @@ def main():
     parser.add_argument('--runtime', action='store_true', help='Run two local test VMs')
     parser.add_argument('--accel', choices=('tcg', 'kvm'), default='tcg')
     parser.add_argument('--also-tcg', action='store_true')
+    parser.add_argument('--memory-trial', choices=('control', 'candidate'),
+                        help='Measure paired KVM checkpoint memory on a local disposable disk')
     parser.add_argument('--upgraded-from')
     parser.add_argument('--test-rbd', action='store_true',
                         help='Create a scratch image on a disposable loopback Ceph testpool')
@@ -384,6 +522,9 @@ def main():
         result['rpm_sha256'] = hashlib.sha256(args.rpm_file.read_bytes()).hexdigest()
     if args.entrypoints:
         result['entrypoints'] = verify_entrypoints()
+    if args.memory_trial:
+        marks = BASELINE_MARKS if args.memory_trial == 'control' else MEMORY_MARKS
+        result['memory'] = memory_trial(args.qemu, args.flavor == 'spice', marks)
     if args.runtime:
         result['runtime'] = verify_runtime(args.qemu, args.flavor == 'spice', args.accel, args.test_rbd)
         if args.also_tcg:

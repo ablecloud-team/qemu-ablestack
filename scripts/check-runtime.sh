@@ -50,6 +50,24 @@ if [[ ${rpms[0]} == dist/spice/qemu-ablestack-10.1.5-* ]]; then
     [[ $before == "$old" ]]
     docker exec "$vm" dnf upgrade -y "./${rpms[0]}"
     extra=(--also-tcg --upgraded-from "$before")
+elif [[ ${rpms[0]} == dist/spice/qemu-ablestack-11.1.4-* && $rocky == 9.[89] ]]; then
+    [[ $accel == kvm ]]
+    case $rocky in
+        9.8) hash=078620355854767d01ef3b17f00260a371b64ea63feea0a4636fa616a407e1c0 ;;
+        9.9) hash=60a9c477993b65898ef2d99aa0cbe9c82007cd5c50ef70cad13791a592ad2ef6 ;;
+    esac
+    mkdir -p baseline
+    control="qemu-ablestack-11.1.4-4.el${rocky/./_}.x86_64"
+    curl -fsSL --retry 4 "https://github.com/ablecloud-team/qemu-ablestack/releases/download/v11.1.4/$control.rpm" \
+        -o "baseline/$control.rpm"
+    echo "$hash  baseline/$control.rpm" | sha256sum -c -
+    docker exec "$vm" dnf install -y "./baseline/$control.rpm"
+    docker exec "$vm" python3 scripts/verify-qemu.py --qemu /usr/libexec/qemu-kvm \
+        --flavor spice --rpm-package "$package" --rpm-file "baseline/$control.rpm" \
+        --memory-trial control --output /tmp/control.json
+    docker cp "$vm:/tmp/control.json" baseline/control.json
+    docker exec "$vm" dnf upgrade -y "./${rpms[0]}"
+    extra=(--memory-trial candidate --upgraded-from "$control")
 else
     docker exec "$vm" dnf install -y "./${rpms[0]}"
 fi
@@ -68,6 +86,20 @@ docker exec "$vm" python3 scripts/verify-qemu.py --qemu /usr/libexec/qemu-kvm \
     --accel "$accel" --rocky-version "$rocky" --build-commit "$GITHUB_SHA" \
     "${extra[@]}" --output "/tmp/$report"
 docker cp "$vm:/tmp/$report" "dist/$flavor/$report"
+if [[ -n ${control:-} ]]; then
+    python3 - "dist/$flavor/$report" <<'PY'
+import json, pathlib, runpy, sys
+report = pathlib.Path(sys.argv[1])
+data = json.loads(report.read_text())
+control = json.loads(pathlib.Path('baseline/control.json').read_text())
+before, after = runpy.run_path('scripts/verify-qemu.py')['validate_memory'](
+    control['memory'], data['memory'])
+print(f'Anon KiB per 1000 checkpoints: r4={before:.1f}, candidate={after:.1f}')
+data['memory_control'] = control['memory']
+data['memory_control_sha256'] = control['rpm_sha256']
+report.write_text(json.dumps(data, indent=2) + '\n')
+PY
+fi
 if [[ -n ${current:-} ]]; then
     # Exercise the published 11.1.4 binary with the updated verifier and the same Ceph fixture.
     docker exec "$vm" dnf --disablerepo='*' upgrade -y "./baseline/$current.rpm"
