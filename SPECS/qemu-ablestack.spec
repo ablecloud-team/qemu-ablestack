@@ -12,7 +12,7 @@ Name:           qemu-ablestack-colo
 Conflicts:      qemu-ablestack
 %endif
 Version:        %{?_version}%{!?_version:11.1.4}
-%if "%{version}" == "10.1.5"
+%if "%{version}" == "10.1.5" || "%{version}" == "11.1.4"
 Release:        %{?_release}%{!?_release:5}
 %else
 Release:        %{?_release}%{!?_release:4}
@@ -37,6 +37,9 @@ Patch0:         qemu-10.1.5-colo-checkpoint-bql.patch
 %endif
 %if "%{version}" == "10.1.5" || "%{version}" == "11.1.4"
 Patch1:         qemu-colo-mirror-errno.patch
+%endif
+%if "%{version}" == "11.1.4"
+Patch2:         qemu-11.1.4-colo-vmdesc.patch
 %endif
 
 BuildRequires:  gcc, make, ninja-build, python3-pip, python3-tomli, python3-setuptools, python3-wheel
@@ -214,6 +217,9 @@ fi
 %dir %attr(0700,root,root) %{_localstatedir}/lib/qemu-ablestack
 
 %changelog
+* Mon Dec 21 2026 AbleCloud Admin <admin@ablecloud.io> - 11.1.4-5
+- Release the initial VM description on successful COLO entry
+
 * Tue Dec 15 2026 AbleCloud Admin <admin@ablecloud.io>
 - Preserve chardev write errors across the COLO send coroutine
 

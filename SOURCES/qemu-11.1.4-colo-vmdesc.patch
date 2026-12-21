@@ -1,0 +1,21 @@
+From: ABLESTACK QEMU maintainers
+Subject: [PATCH] migration/colo: release the completed precopy description
+
+Since 32ed27e5b920, device-only saves use the non-iterable save helper,
+which looks up the current migration's writer. COLO keeps that state
+alive for the duration of the pair, so each checkpoint extends an
+already finished JSON object. Release it once the initial stream has
+been flushed and checked, before the first checkpoint can start.
+
+--- a/migration/migration.c
++++ b/migration/migration.c
+@@ -2935,4 +2935,9 @@ static void migration_completion(MigrationState *s)
+     if (migrate_colo() && s->state == MIGRATION_STATUS_DEVICE) {
++        /*
++         * Precopy already sent the VM description. Device-only COLO
++         * checkpoints must not append to the completed JSON writer.
++         */
++        migration_cleanup_json_writer(s);
+         /* COLO does not support postcopy */
+         migrate_set_state(&s->state, MIGRATION_STATUS_DEVICE,
+                           MIGRATION_STATUS_COLO);

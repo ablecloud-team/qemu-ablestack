@@ -25,7 +25,7 @@ on:
       rpm_release:
         description: 'RPM revision (increase for changed binaries)'
         required: true
-        default: '4'
+        default: '5'
       candidate_run_id:
         description: '10.1.5 only. Leave blank to build. After Mold testing, enter the successful main run ID to publish the exact RPMs.'
         required: false
@@ -57,7 +57,9 @@ jobs:
           MOLD: ${{ inputs.mold_evidence }}
         run: |
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$RPM_RELEASE" =~ ^[1-9][0-9]*$ ]]
-          if [[ $VERSION == 10.1.5 ]]; then
+          if [[ $VERSION == 11.1.4 ]]; then
+            [[ $RPM_RELEASE -ge 5 && -z $CANDIDATE && -z $MOLD ]]
+          elif [[ $VERSION == 10.1.5 ]]; then
             [[ $FLAVOR == spice && $TARGET == 9.8,9.9 ]]
             [[ $RPM_RELEASE -ge 5 ]]
             [[ -z $CANDIDATE && -z $MOLD || $CANDIDATE =~ ^[0-9]+$ && -n $MOLD ]]
@@ -207,7 +209,8 @@ jobs:
       ${{ !cancelled() && github.repository == 'ablecloud-team/qemu-ablestack' &&
           github.ref == 'refs/heads/main' && needs.check-inputs.result == 'success' &&
           ((inputs.qemu_version == '10.1.5' && inputs.candidate_run_id != '' && inputs.mold_evidence != '') ||
-           (inputs.qemu_version != '10.1.5' && needs.build-rpm.result == 'success' &&
+           (inputs.qemu_version != '10.1.5' && inputs.qemu_version != '11.1.4' &&
+            needs.build-rpm.result == 'success' &&
             needs.verify-runtime.result == 'success' &&
             (needs.verify-install.result == 'success' || needs.verify-install.result == 'skipped'))) }}
     permissions:
