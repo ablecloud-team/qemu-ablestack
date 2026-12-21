@@ -27,10 +27,10 @@ on:
         required: true
         default: '5'
       candidate_run_id:
-        description: '10.1.5 only. Leave blank to build. After Mold testing, enter the successful main run ID to publish the exact RPMs.'
+        description: '10.1.5 or 11.1.4. Leave blank to build. After Mold testing, enter the successful main run ID to publish the exact RPMs.'
         required: false
       mold_evidence:
-        description: '10.1.5 promotion only. Sanitized Mold results JSON as documented in README.'
+        description: 'Promotion only. Sanitized, version-specific Mold results JSON as documented in README.'
         required: false
 
 env:
@@ -57,10 +57,10 @@ jobs:
           MOLD: ${{ inputs.mold_evidence }}
         run: |
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$RPM_RELEASE" =~ ^[1-9][0-9]*$ ]]
-          if [[ $VERSION == 11.1.4 ]]; then
-            [[ $RPM_RELEASE -ge 5 && -z $CANDIDATE && -z $MOLD ]]
-          elif [[ $VERSION == 10.1.5 ]]; then
-            [[ $FLAVOR == spice && $TARGET == 9.8,9.9 ]]
+          if [[ $VERSION == 11.1.4 || $VERSION == 10.1.5 ]]; then
+            if [[ $VERSION == 10.1.5 || -n $CANDIDATE ]]; then
+              [[ $FLAVOR == spice && $TARGET == 9.8,9.9 ]]
+            fi
             [[ $RPM_RELEASE -ge 5 ]]
             [[ -z $CANDIDATE && -z $MOLD || $CANDIDATE =~ ^[0-9]+$ && -n $MOLD ]]
           else
@@ -164,7 +164,7 @@ jobs:
         rocky_version: ${{ fromJSON(github.event.inputs.rocky_target == 'all' && '["9.8","9.9","10.2","10.3"]' || '["9.8","9.9"]') }}
         flavor: ${{ fromJSON(github.event.inputs.build_flavor == 'both' && '["spice","colo"]' || format('["{0}"]', github.event.inputs.build_flavor || 'spice')) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -208,7 +208,8 @@ jobs:
     if: >-
       ${{ !cancelled() && github.repository == 'ablecloud-team/qemu-ablestack' &&
           github.ref == 'refs/heads/main' && needs.check-inputs.result == 'success' &&
-          ((inputs.qemu_version == '10.1.5' && inputs.candidate_run_id != '' && inputs.mold_evidence != '') ||
+          (((inputs.qemu_version == '10.1.5' || inputs.qemu_version == '11.1.4') &&
+            inputs.candidate_run_id != '' && inputs.mold_evidence != '') ||
            (inputs.qemu_version != '10.1.5' && inputs.qemu_version != '11.1.4' &&
             needs.build-rpm.result == 'success' &&
             needs.verify-runtime.result == 'success' &&

@@ -7,8 +7,15 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import subprocess
 import tempfile
+
+
+CONTROL_RPMS = {
+    '9.8': '078620355854767d01ef3b17f00260a371b64ea63feea0a4636fa616a407e1c0',
+    '9.9': '60a9c477993b65898ef2d99aa0cbe9c82007cd5c50ef70cad13791a592ad2ef6',
+}
 
 
 def gh(*args):
@@ -87,6 +94,7 @@ def verify_reports(args, package, targets):
                 for os in targets}
     if {path.name for path in args.dist.glob('verification-*.json')} != set(expected):
         raise RuntimeError('Expected one verification report per target')
+    reports = {}
     for name, os in expected.items():
         data = json.loads((args.dist / name).read_text())
         nevra = f'{package}-{args.version}-{args.rpm_release}.el{os.replace(".", "_")}.x86_64'
@@ -96,6 +104,14 @@ def verify_reports(args, package, targets):
             raise RuntimeError(f'Invalid runtime evidence: {name}')
         legacy = args.version == '10.1.5'
         verify_runtime(data, args.version, args.flavor == 'spice', legacy)
+        if args.version == '11.1.4':
+            if (data.get('upgraded_from') != f'{package}-11.1.4-4.el{os.replace(".", "_")}.x86_64'
+                    or data.get('memory_control_sha256') != CONTROL_RPMS[os]
+                    or data['runtime']['colo']['accel'] != 'kvm'):
+                raise RuntimeError('Missing verified r4 upgrade or KVM evidence')
+            validate = runpy.run_path(str(Path(__file__).with_name('verify-qemu.py')))['validate_memory']
+            validate(data['memory_control'], data['memory'])
+        reports[os] = data
         if legacy:
             suffix = f'el{os.replace(".", "_")}.x86_64'
             regression = data['regression']
@@ -104,6 +120,41 @@ def verify_reports(args, package, targets):
                     or regression['rocky_version'] != os or regression['flavor'] != 'spice'):
                 raise RuntimeError('Invalid upgrade or 11.1.4 regression target')
             verify_runtime(regression, '11.1.4', True, True)
+    return reports
+
+
+def europa_summary(evidence, reports, build_run):
+    """Bind operator-observed Europa results to both immutable candidate RPMs."""
+    if (set(reports) != set(CONTROL_RPMS) or evidence.get('candidate_run_id') != build_run
+            or evidence.get('rpm_sha256') != {os: r['rpm_sha256'] for os, r in reports.items()}
+            or evidence.get('host_os') not in reports):
+        raise ValueError('Wrong candidate, RPM digests or host OS')
+    binary = reports[evidence['host_os']]['memory']['executables']['primary']
+    if (evidence.get('executables') != {'primary': binary, 'secondary': binary}
+            or evidence.get('roles') != ['primary', 'secondary']
+            or not all(evidence.get(key) is True for key in (
+                'rbd', 'guest_ok', 'mixed_revisions', 'migration', 'primary_failover',
+                'secondary_failure', 'reverse_direction', 'single_writer', 'failback',
+                'reprotected', 'integrity', 'clean_release', 'memory_stable'))):
+        raise ValueError('Missing Europa FT checks or unexpected running binary')
+    for key, minimum in [('seconds', 600), ('sent', 5), ('received', 5),
+                         ('transactions', 1), ('reprotect_sent', 5), ('reprotect_received', 5)]:
+        if type(evidence.get(key)) is not int or evidence[key] < minimum:
+            raise ValueError(f'Missing or insufficient {key}')
+    if (evidence['sent'] != evidence['received']
+            or evidence['reprotect_sent'] != evidence['reprotect_received']
+            or any(type(evidence.get(k)) is not int or evidence[k] != 0
+                   for k in ('replication_errors', 'missing', 'duplicates', 'corrupt'))):
+        raise ValueError('Unpaired checkpoints, replication or integrity errors')
+    return [
+        '- 최초 장치 설명 전송 후 COLO 진입 시 원본의 JSON 작성기를 해제합니다. '
+        '실행 중인 기존 프로세스는 별도 전환이 필요합니다.',
+        '- 두 Rocky 환경에서 r4 대비 KVM 메모리 회귀 시험을 통과했습니다. '
+        '예열 후 1,000회 이상 완료한 원본의 익명 PSS를 비교했습니다.',
+        f"- Rocky {evidence['host_os']} Europa RBD 시험에서 {evidence['seconds']}초간 "
+        f"체크포인트 {evidence['received']}쌍과 트랜잭션 {evidence['transactions']}건을 확인했습니다. "
+        '양방향 장애 전환과 재보호를 검증했습니다.',
+    ]
 
 
 def mold_summary(evidence, rpm):
@@ -151,14 +202,17 @@ def main():
                      for os in expected_targets}
     if {path.name for path in files if path.suffix == '.rpm'} != expected_rpms:
         raise RuntimeError('RPM assets do not match the requested flavor and targets')
-    verify_reports(args, package, expected_targets)
+    reports = verify_reports(args, package, expected_targets)
     legacy = args.version == '10.1.5'
     latest_options = ['--latest=false'] if legacy else []
     extra = []
-    if legacy:
+    if legacy or args.version == '11.1.4':
         if (args.flavor != 'spice' or expected_targets != ['9.8', '9.9']
-                or args.build_run == args.publish_run):
-            raise RuntimeError('10.1.5 requires a separate tested Rocky 9.8/9.9 SPICE candidate')
+                or args.build_run == args.publish_run or args.rpm_release < 5):
+            raise RuntimeError('A separate tested Rocky 9.8/9.9 SPICE candidate is required')
+    if args.version == '11.1.4':
+        extra = europa_summary(json.loads(os.environ['MOLD_EVIDENCE']), reports, args.build_run)
+    if legacy:
         rpm = args.dist / f'{package}-10.1.5-{args.rpm_release}.el9_8.x86_64.rpm'
         extra = mold_summary(json.loads(os.environ['MOLD_EVIDENCE']), rpm)
         if api(f'repos/{args.repo}/releases/latest')['tag_name'] != 'v11.1.4':
